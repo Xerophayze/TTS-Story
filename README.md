@@ -8,9 +8,11 @@ If you appreciate what we do and would like to support ongoing development:
 
 ---
 
-## Current Updates and Notes — October 30, 2026
+## Current Updates and Notes — November 24, 2026
 
 - **Estudio interface:** redesigned manuscript, Cast, Library, and settings workflow, contributed by [LaMarCab76](https://github.com/LaMarCab76). See [Credits](#credits).
+- **[Claude text prep](docs/help/llm/cloud-providers.md):** connect directly to Anthropic for manuscript preparation and speaker profiles, with model discovery and optional fallback profiles. Based on a contribution by [ToxicToucan](https://github.com/ToxicToucan). API use may incur charges.
+- **Faster Audio Library:** a rebuildable local index migrates existing productions on first use, then displays the saved listing while checking for changes in the background.
 - **Ready-aware batches:** profile building, voice generation, and Auto assign skip ready speakers by default while preserving selections and pending auditions. An explicit option includes ready speakers.
 - **[Gemini TTS](docs/help/engines/gemini-tts.md):** optional Flash/Flash-Lite cloud narration, preset and designed voices, inline auditions, and custom-voice management. Single-candidate batches now assign each speaker's generated voice automatically; Auto assign can recover saved custom voices without generating again. Multiple candidates remain available for review.
 - **[Local voice transcription](docs/help/voices/voice-prompts.md):** install the isolated CPU tool from Settings → Engines → Utilities. No core FunASR install or GPU is needed.

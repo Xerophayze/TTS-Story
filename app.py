@@ -32,7 +32,7 @@ import zipfile
 import uuid
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta
 from functools import lru_cache, wraps
 from pathlib import Path
@@ -85,6 +85,7 @@ from src.openrouter_processor import (
     DEFAULT_OPENROUTER_BASE_URL,
     DEFAULT_OPENROUTER_MODEL,
 )
+from src.anthropic_processor import AnthropicProcessor, AnthropicProcessorError
 from src.local_llm_processor import (
     DEFAULT_LOCAL_LLM_BASE_URLS,
     LocalLLMProcessor,
@@ -247,7 +248,7 @@ PROJECTS_LOCK = threading.RLock()
 JOB_METADATA_FILENAME = "metadata.json"
 DEFAULT_GEMINI_MODEL = "gemini-1.5-flash"
 DEFAULT_LLM_PROVIDER = "gemini"
-SUPPORTED_LLM_PROVIDERS = ("gemini", "atlas", "openrouter", "local")
+SUPPORTED_LLM_PROVIDERS = ("gemini", "atlas", "openrouter", "anthropic", "local")
 LIBRARY_CACHE_TTL = 60  # seconds; application writes invalidate immediately
 MIN_CHATTERBOX_PROMPT_SECONDS = 5.0
 MIN_VOICE_DESIGN_PREVIEW_SECONDS = 10.0
@@ -308,6 +309,11 @@ DEFAULT_CONFIG = {
     "openrouter_base_url": DEFAULT_OPENROUTER_BASE_URL,
     "openrouter_model": DEFAULT_OPENROUTER_MODEL,
     "openrouter_timeout": 120,
+    "anthropic_api_key": "",
+    "anthropic_model": "",
+    "anthropic_workspace_id": "",
+    "anthropic_timeout": 300,
+    "anthropic_max_tokens": 8192,
     "azure_speech_key": "",
     "azure_speech_region": "",
     "azure_speech_default_voice": DEFAULT_AZURE_SPEECH_VOICE,
@@ -527,6 +533,7 @@ DEFAULT_CONFIG = {
 }
 
 SECRET_CONFIG_KEYS = {
+    "anthropic_api_key",
     "atlas_cloud_api_key",
     "openrouter_api_key",
     "gemini_api_key",
@@ -1483,6 +1490,9 @@ library_cache = {
     "items": None,
     "timestamp": 0.0,
 }
+_LIBRARY_INDEX_LOCK = threading.RLock()
+_LIBRARY_INDEX_STATE = {"running": False, "generation": 0, "error": None, "root": None}
+LIBRARY_INDEX_PATH = JOBS_DATA_DIR / "library-index.sqlite3"
 
 
 def _job_dir_from_entry(job_id: str, job_entry: Dict[str, Any]) -> Path:
@@ -2158,9 +2168,10 @@ def log_request_timing(label: str, warn_ms: float = 750.0):
 
 
 def invalidate_library_cache():
-    """Clear cached library listing so next request reloads from disk."""
-    library_cache["items"] = None
-    library_cache["timestamp"] = 0.0
+    """Mark the listing stale; keep the last result available during reconciliation."""
+    with _LIBRARY_INDEX_LOCK:
+        library_cache["timestamp"] = 0.0
+        _LIBRARY_INDEX_STATE["generation"] += 1
 
 
 def _get_jobs_db_connection() -> sqlite3.Connection:
@@ -3930,6 +3941,7 @@ def _default_llm_model_for_provider(config: Dict[str, Any], provider: str) -> st
         "gemini": "gemini_model",
         "atlas": "atlas_cloud_model",
         "openrouter": "openrouter_model",
+        "anthropic": "anthropic_model",
         "local": "llm_local_model",
     }
     return str(config.get(model_keys.get(provider, "")) or "").strip()
@@ -3940,6 +3952,7 @@ def _default_llm_api_key_for_provider(config: Dict[str, Any], provider: str) -> 
         "gemini": "gemini_api_key",
         "atlas": "atlas_cloud_api_key",
         "openrouter": "openrouter_api_key",
+        "anthropic": "anthropic_api_key",
         "local": "llm_local_api_key",
     }
     return str(config.get(key_names.get(provider, "")) or "").strip()
@@ -4180,10 +4193,10 @@ def _run_llm_prompt_for_provider(
     if response_schema is not None:
         from src.structured_output import validate_schema, StructuredOutputError
         validate_schema(response_schema, response_schema_name, response_schema_strict)
-        if provider != "openrouter":
+        if provider not in ("openrouter", "anthropic"):
             raise StructuredOutputError(
                 f"Provider '{provider}' does not support this structured-output path; "
-                "choose an OpenRouter profile. The schema was not dropped.")
+                "choose an OpenRouter or Claude profile. The schema was not dropped.")
     if provider == "gemini":
         api_key = api_key_override or (config.get("gemini_api_key") or "").strip()
         if not api_key:
@@ -4233,6 +4246,20 @@ def _run_llm_prompt_for_provider(
                 response_schema_name=response_schema_name,
                 response_schema_strict=response_schema_strict)
         return processor.generate_text(prompt)
+
+    if provider == "anthropic":
+        processor = AnthropicProcessor(
+            api_key=api_key_override or config.get("anthropic_api_key"),
+            model_name=model_override or config.get("anthropic_model"),
+            workspace_id=config.get("anthropic_workspace_id", ""),
+            timeout=config.get("anthropic_timeout", 300),
+            max_tokens=config.get("anthropic_max_tokens", 8192),
+        )
+        return processor.generate_text(
+            prompt, response_schema=response_schema,
+            response_schema_name=response_schema_name,
+            response_schema_strict=response_schema_strict,
+        )
 
     if provider != "local":
         raise LocalLLMProcessorError(f"Unsupported LLM provider: {provider}")
@@ -4299,7 +4326,7 @@ def _run_llm_prompt_with_failover(
     failures: List[Dict[str, Any]] = []
     for index, profile in enumerate(profiles):
         provider = profile["provider"]
-        if response_schema is not None and provider != "openrouter":
+        if response_schema is not None and provider not in ("openrouter", "anthropic"):
             failures.append({
                 "profile_id": profile["id"], "profile_name": profile["name"],
                 "provider": provider, "model": profile.get("model") or "",
@@ -4354,7 +4381,7 @@ def _run_llm_prompt_with_failover(
                 **retry_options,
             )
             return result, _public_llm_profile(profile), failures
-        except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError) as exc:
+        except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, AnthropicProcessorError) as exc:
             action = _llm_error_action(exc)
             failures.append({
                 "profile_id": profile["id"],
@@ -9906,7 +9933,7 @@ def list_gemini_models():
             "models": models
         })
 
-    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError) as exc:
+    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, AnthropicProcessorError) as exc:
         return jsonify({
             "success": False,
             "error": str(exc)
@@ -9946,7 +9973,7 @@ def list_local_llm_models():
             "success": False,
             "error": "Invalid timeout value"
         }), 400
-    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError) as exc:
+    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, AnthropicProcessorError) as exc:
         return jsonify({
             "success": False,
             "error": str(exc)
@@ -10005,6 +10032,27 @@ def list_atlas_cloud_models():
             "success": False,
             "error": "Failed to list Atlas Cloud models"
         }), 500
+
+
+@app.route('/api/anthropic/models', methods=['POST'])
+def list_anthropic_models():
+    """Discover active models using the user's Claude Console account."""
+    try:
+        data = request.json or {}
+        config = load_config()
+        models = AnthropicProcessor.list_available_models(
+            api_key=data.get("api_key") or config.get("anthropic_api_key"),
+            workspace_id=data.get("workspace_id") or config.get("anthropic_workspace_id", ""),
+            timeout=data.get("timeout") or 30,
+        )
+        return jsonify({"success": True, "models": models})
+    except (ValueError, TypeError):
+        return jsonify({"success": False, "error": "Invalid Claude timeout value"}), 400
+    except AnthropicProcessorError as exc:
+        return jsonify({"success": False, "error": str(exc)}), 400
+    except Exception:
+        logger.error("Claude model discovery failed", exc_info=True)
+        return jsonify({"success": False, "error": "Claude model discovery failed"}), 500
 
 
 @app.route('/api/openrouter/models', methods=['POST'])
@@ -10634,7 +10682,7 @@ def process_text_with_gemini():
 
     except ValueError as exc:
         return jsonify({"success": False, "error": str(exc)}), 400
-    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, LLMProviderChainError) as exc:
+    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, AnthropicProcessorError, LLMProviderChainError) as exc:
         return jsonify({
             "success": False,
             "error": str(exc)
@@ -10695,7 +10743,7 @@ def process_full_text_with_gemini():
 
     except ValueError as exc:
         return jsonify({"success": False, "error": str(exc)}), 400
-    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, LLMProviderChainError) as exc:
+    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, AnthropicProcessorError, LLMProviderChainError) as exc:
         return jsonify({
             "success": False,
             "error": str(exc)
@@ -10785,7 +10833,7 @@ def process_gemini_speaker_profiles():
             "llm_provider_used": profile_used["provider"],
             "provider_failures": provider_failures,
         })
-    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, LLMProviderChainError) as exc:
+    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, AnthropicProcessorError, LLMProviderChainError) as exc:
         return jsonify({
             "success": False,
             "error": str(exc)
@@ -10925,7 +10973,7 @@ def process_gemini_section():
         return jsonify({"success": False, "error": str(exc), "retryable": False}), 400
     except ValueError as exc:
         return jsonify({"success": False, "error": str(exc), "retryable": False}), 400
-    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, LLMProviderChainError) as exc:
+    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, AnthropicProcessorError, LLMProviderChainError) as exc:
         err_str = str(exc)
         transient_markers = ("503", "UNAVAILABLE", "429", "quota", "rate limit", "rate_limit", "high demand", "try again")
         explicit_retryable = getattr(exc, "retryable", None)
@@ -11663,14 +11711,14 @@ def _build_library_listing():
     return library_items
 
 
-def _scan_library_listing():
+def _scan_library_listing(job_dirs=None):
     """Scan disk and return library metadata list (see _build_library_listing)."""
     library_items = []
 
     if not OUTPUT_DIR.exists():
         return library_items
 
-    for job_dir in OUTPUT_DIR.iterdir():
+    for job_dir in (job_dirs if job_dirs is not None else OUTPUT_DIR.iterdir()):
         if not job_dir.is_dir():
             continue
 
@@ -11963,37 +12011,156 @@ def _scan_library_listing():
     return library_items
 
 
+def _library_index_connection():
+    LIBRARY_INDEX_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(LIBRARY_INDEX_PATH), timeout=10)
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS library_index (root TEXT, job_id TEXT, signature TEXT, payload TEXT, PRIMARY KEY (root, job_id))")
+        conn.execute("CREATE TABLE IF NOT EXISTS library_index_info (root TEXT PRIMARY KEY, version INTEGER NOT NULL)")
+    except Exception:
+        conn.close()
+        raise
+    return conn
+
+
+def _library_index_signature(job_dir, item):
+    """Cheap signatures for metadata and previously indexed output files."""
+    paths = {job_dir, job_dir / 'metadata.json', job_dir / 'review_manifest.json',
+             job_dir / 'chunks_metadata.json'}
+    for part in (item.get('chapters') or []) + (item.get('books') or []) + [item.get('full_story') or {}]:
+        relative = part.get('relative_path')
+        if relative:
+            path = job_dir / relative
+            # Never inspect paths escaping the production directory.
+            try:
+                path.resolve().relative_to(job_dir.resolve())
+            except (OSError, ValueError):
+                continue
+            paths.add(path)
+            paths.add(path.parent)
+    values = []
+    for path in sorted(paths, key=str):
+        try:
+            stat = path.stat()
+            values.append((str(path), stat.st_mtime_ns, stat.st_size))
+        except OSError:
+            values.append((str(path), None, None))
+    return json.dumps(values, separators=(',', ':'))
+
+
+def _library_index_load():
+    root = str(OUTPUT_DIR.resolve())
+    with closing(_library_index_connection()) as conn, conn:
+        info = conn.execute('SELECT version FROM library_index_info WHERE root=?', (root,)).fetchone()
+        if not info or info[0] != 1:
+            return None
+        rows = conn.execute('SELECT job_id, signature, payload FROM library_index WHERE root=?', (root,)).fetchall()
+    return {row[0]: (row[1], json.loads(row[2])) for row in rows}
+
+
+def _library_index_save(records):
+    root = str(OUTPUT_DIR.resolve())
+    with closing(_library_index_connection()) as conn, conn:
+        conn.execute('DELETE FROM library_index WHERE root=?', (root,))
+        conn.executemany('INSERT INTO library_index (root, job_id, signature, payload) VALUES (?, ?, ?, ?)',
+                         [(root, key, signature, json.dumps(item)) for key, (signature, item) in records.items()])
+        conn.execute('INSERT OR REPLACE INTO library_index_info (root, version) VALUES (?, 1)', (root,))
+
+
+def _library_index_items(records):
+    return sorted((value[1] for value in records.values()), key=lambda item: item.get('created_at') or '', reverse=True)
+
+
+def _reconcile_library_index():
+    """Re-scan only changed productions and publish the result atomically."""
+    try:
+        with _LIBRARY_INDEX_LOCK:
+            generation = _LIBRARY_INDEX_STATE['generation']
+        records = _library_index_load() or {}
+        if not OUTPUT_DIR.is_dir():
+            raise OSError('Library directory is unavailable; keeping the existing index')
+        directories = {p.name: p for p in OUTPUT_DIR.iterdir() if p.is_dir()}
+        updated = {}
+        for job_id, job_dir in directories.items():
+            previous = records.get(job_id)
+            if previous and _library_index_signature(job_dir, previous[1]) == previous[0]:
+                updated[job_id] = previous
+                continue
+            items = _scan_library_listing([job_dir])
+            if items:
+                item = items[0]
+                updated[job_id] = (_library_index_signature(job_dir, item), item)
+            elif previous:
+                # A production folder can survive after its only audio file was
+                # removed externally. Keep it visible instead of silently dropping it.
+                item = json.loads(json.dumps(previous[1]))
+                item['missing_file'] = True
+                for part in (item.get('chapters') or []) + (item.get('books') or []) + [item.get('full_story') or {}]:
+                    relative = part.get('relative_path')
+                    if relative and not (job_dir / relative).exists():
+                        part['missing_file'] = True
+                        part['duration_seconds'] = None
+                updated[job_id] = (_library_index_signature(job_dir, item), item)
+        with _LIBRARY_INDEX_LOCK:
+            if generation != _LIBRARY_INDEX_STATE['generation']:
+                # An app write raced the scan; do not overwrite its newer state.
+                return
+            _library_index_save(updated)
+            library_cache['items'] = _library_index_items(updated)
+            library_cache['timestamp'] = time.time()
+            _LIBRARY_INDEX_STATE['error'] = None
+    except Exception:
+        logger.exception('Library index reconciliation failed; retaining last listing')
+        with _LIBRARY_INDEX_LOCK:
+            _LIBRARY_INDEX_STATE['error'] = 'Library check failed; displaying the last saved listing.'
+            library_cache['timestamp'] = time.time()
+    finally:
+        with _LIBRARY_INDEX_LOCK:
+            _LIBRARY_INDEX_STATE['running'] = False
+
+
 @app.route('/api/library', methods=['GET'])
 def get_library():
-    """Get list of all generated audio files"""
+    """Serve a persistent listing immediately, reconciling changes in the background."""
     try:
-        with log_request_timing("GET /api/library"):
-            now = time.time()
-            cached_items = library_cache["items"]
+        with log_request_timing('GET /api/library'), _LIBRARY_INDEX_LOCK:
+            built_index = False
+            root = str(OUTPUT_DIR.resolve())
+            if _LIBRARY_INDEX_STATE['root'] != root:
+                library_cache['items'] = None
+                library_cache['timestamp'] = 0.0
+                _LIBRARY_INDEX_STATE['root'] = root
+            if library_cache['items'] is None:
+                try:
+                    records = _library_index_load()
+                except (sqlite3.DatabaseError, ValueError, TypeError):
+                    logger.warning('Library index is unreadable; rebuilding from source files', exc_info=True)
+                    if LIBRARY_INDEX_PATH.exists():
+                        backup = LIBRARY_INDEX_PATH.with_name(LIBRARY_INDEX_PATH.name + '.corrupt-' + uuid.uuid4().hex)
+                        LIBRARY_INDEX_PATH.replace(backup)
+                    records = None
+                if records is None:
+                    # One-time migration for existing installations. The actual audio and
+                    # metadata stay untouched; the index is entirely disposable.
+                    items = _build_library_listing()
+                    records = {item['job_id']: (_library_index_signature(OUTPUT_DIR / item['job_id'], item), item)
+                               for item in items}
+                    _library_index_save(records)
+                    library_cache['items'] = items
+                    library_cache['timestamp'] = time.time()
+                    built_index = True
+                else:
+                    library_cache['items'] = _library_index_items(records)
+                    library_cache['timestamp'] = 0.0
             force_refresh = request.args.get('refresh') == '1'
-            if not force_refresh and cached_items is not None and (now - library_cache["timestamp"]) <= LIBRARY_CACHE_TTL:
-                return jsonify({
-                    "success": True,
-                    "items": cached_items,
-                    "cached": True
-                })
-
-            library_items = _build_library_listing()
-            library_cache["items"] = library_items
-            library_cache["timestamp"] = now
-
-            return jsonify({
-                "success": True,
-                "items": library_items,
-                "cached": False
-            })
-        
+            if (force_refresh or time.time() - library_cache['timestamp'] > LIBRARY_CACHE_TTL) and not _LIBRARY_INDEX_STATE['running']:
+                _LIBRARY_INDEX_STATE['running'] = True
+                threading.Thread(target=_reconcile_library_index, name='library-index-refresh', daemon=True).start()
+            return jsonify({'success': True, 'items': library_cache['items'], 'cached': not built_index,
+                            'reconciling': _LIBRARY_INDEX_STATE['running'], 'warning': _LIBRARY_INDEX_STATE['error']})
     except Exception as e:
-        logger.error(f"Error getting library: {e}", exc_info=True)
-        return jsonify({
-            "success": False,
-            "error": str(e)
-        }), 500
+        logger.error('Error getting library: %s', e, exc_info=True)
+        return jsonify({'success': False, 'error': str(e)}), 500
 
 
 @app.route('/api/library/<job_id>/chapter-durations', methods=['GET'])

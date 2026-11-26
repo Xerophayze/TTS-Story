@@ -76,6 +76,11 @@ def test_detects_populated_config_secrets():
     assert any("gemini_api_key" in problem for problem in problems)
 
 
+def test_detects_anthropic_config_secret():
+    problems = SAFETY.content_problems("config.json", b'{"anthropic_api_key": "private-value"}')
+    assert any("anthropic_api_key" in problem for problem in problems)
+
+
 def test_accepts_scrubbed_config():
     content = b'{"atlas_cloud_api_key": "", "openrouter_api_key": "", "azure_speech_key": "", "elevenlabs_api_key": "", "openai_tts_api_key": "", "gemini_api_key": "", "replicate_api_key": ""}'
     assert SAFETY.content_problems("config.json", content) == []

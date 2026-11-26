@@ -83,7 +83,8 @@ test('Library data is not fetched while the Generate page is active', async () =
     let active = false, requests = 0, renders = 0;
     const context = vm.createContext({document: {getElementById: id => id === 'library-tab' ? {classList: {contains: () => active}} : null},
         fetch: async () => {requests++; return {json: async () => ({success: true, items: []})};},
-        displayLibraryItems: () => {renders++;}, libraryLastListingSignature: '', chunkReviewModalJobId: null});
+        displayLibraryItems: () => {renders++;}, libraryLastListingSignature: '', chunkReviewModalJobId: null,
+        setTimeout: () => 1, clearTimeout: () => {}});
     vm.runInContext(library.slice(library.indexOf('async function loadLibrary('), library.indexOf('// Display library items')), context);
     await context.loadLibrary();
     assert.equal(requests, 0);
@@ -103,7 +104,8 @@ test('Library shares an in-flight request and explicitly refreshes from disk', a
     const first = new Promise(resolve => { release = resolve; });
     const context = vm.createContext({document: {getElementById: id => id === 'library-tab' ? {classList: {contains: () => true}} : null},
         fetch: async url => { urls.push(url); if (urls.length === 1) await first; return {json: async () => ({success: true, items: []})}; },
-        displayLibraryItems: () => {}, libraryLastListingSignature: '', chunkReviewModalJobId: null});
+        displayLibraryItems: () => {}, libraryLastListingSignature: '', chunkReviewModalJobId: null,
+        setTimeout: () => 1, clearTimeout: () => {}});
     vm.runInContext(library.slice(library.indexOf('async function loadLibrary('), library.indexOf('// Display library items')), context);
     const a = context.loadLibrary(), b = context.loadLibrary();
     assert.deepEqual(urls, ['/api/library']);

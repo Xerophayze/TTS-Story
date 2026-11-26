@@ -748,12 +748,22 @@ async function loadLibrary({ force = false } = {}) {
     }
     const request = (async () => {
     const refreshBtn = document.getElementById('refresh-library-btn');
+    let reconciling = false;
     if (refreshBtn) refreshBtn.classList.add('is-loading');
     try {
         const response = await fetch(force ? '/api/library?refresh=1' : '/api/library');
         const data = await response.json();
+        reconciling = Boolean(data.reconciling);
+        if (refreshBtn) refreshBtn.title = reconciling ? 'Checking library for changes…' : 'Refresh library';
+        const indexStatus = document.getElementById('library-index-status');
+        if (indexStatus) indexStatus.textContent = data.warning || (reconciling ? 'Checking for changes…' : '');
 
         if (data.success) {
+            // While the library is open, periodically request a background check;
+            // poll faster only while that check is actually running.
+            clearTimeout(loadLibrary.reconcileTimer);
+            loadLibrary.reconcileTimer = setTimeout(() => loadLibrary(), data.reconciling ? 2000 : 60000);
+            if (data.warning) console.warn(data.warning);
             const items = Array.isArray(data.items) ? data.items : [];
             if (chunkReviewModalJobId && !items.some(item => item.job_id === chunkReviewModalJobId)) {
                 closeChunkReviewModal();
@@ -778,7 +788,7 @@ async function loadLibrary({ force = false } = {}) {
         if (subtitle) subtitle.textContent = 'Library unavailable';
         alert('Failed to load library');
     } finally {
-        if (refreshBtn) refreshBtn.classList.remove('is-loading');
+        if (refreshBtn && !reconciling) refreshBtn.classList.remove('is-loading');
     }
     })();
     loadLibrary.pending = request;
@@ -1047,7 +1057,7 @@ function renderLibraryPage(items) {
                     <button type="button" class="library-item-control-btn library-item-play" data-job-id="${jobIdAttr}" data-state="stopped" aria-label="Play"></button>
                 </div>
                 <div class="library-item-info">
-                    <span class="library-item-title">${escapeHtml(displayTitle)}</span>
+                    <span class="library-item-title">${escapeHtml(displayTitle)} ${item.missing_file ? '<span class="pill pill-red">Missing audio</span>' : ''}</span>
                     <span class="library-item-subline">${metaLine}</span>
                 </div>
                 <span class="library-item-duration"${durationLabel ? '' : ' hidden'}>${durationLabel}</span>

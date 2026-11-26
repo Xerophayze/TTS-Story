@@ -41,6 +41,8 @@ Replacements are case-insensitive literal substrings and run in list order. They
 
 Use **Refresh** after an export or rebuild if the row has not updated yet.
 
+The first Library visit after updating builds a local index from your existing productions; large libraries may take longer once. Later visits can show the saved listing while TTS-Story checks for changes. When the Library is open it checks periodically; **Refresh** starts a check immediately. Missing audio is flagged, not automatically deleted. The index is a rebuildable cache, not a replacement for your audio or production metadata.
+
 Deleting a Library item removes its audio directory, chunk data, metadata, and job log. This is different from removing a Queue record, which preserves completed audio. **Clear all** permanently deletes every Library item; download or back up anything you need first.
 
 For storage locations and backup boundaries, see [Local Data, API Keys, and Backups](help:data-storage).
