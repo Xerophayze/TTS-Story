@@ -1,52 +1,15 @@
-## ❤️ Thank You for Supporting Our Work
-
-We are deeply grateful to everyone who uses, shares, contributes to, and supports TTS-Story. Your encouragement helps us continue improving the project and keeping it freely available to the community.
-
-If you appreciate what we do and would like to support ongoing development:
-
-👉 **[Support TTS-Story and our other projects](https://xerophayze.com/store.html?category=patron+support)**
-
----
-
-## Current Updates and Notes — November 24, 2026
-
-- **Estudio interface:** redesigned manuscript, Cast, Library, and settings workflow, contributed by [LaMarCab76](https://github.com/LaMarCab76). See [Credits](#credits).
-- **[Claude text prep](docs/help/llm/cloud-providers.md):** connect directly to Anthropic for manuscript preparation and speaker profiles, with model discovery and optional fallback profiles. Based on a contribution by [ToxicToucan](https://github.com/ToxicToucan). API use may incur charges.
-- **Faster Audio Library:** a rebuildable local index migrates existing productions on first use, then displays the saved listing while checking for changes in the background.
-- **Ready-aware batches:** profile building, voice generation, and Auto assign skip ready speakers by default while preserving selections and pending auditions. An explicit option includes ready speakers.
-- **[Gemini TTS](docs/help/engines/gemini-tts.md):** optional Flash/Flash-Lite cloud narration, preset and designed voices, inline auditions, and custom-voice management. Single-candidate batches now assign each speaker's generated voice automatically; Auto assign can recover saved custom voices without generating again. Multiple candidates remain available for review.
-- **[Local voice transcription](docs/help/voices/voice-prompts.md):** install the isolated CPU tool from Settings → Engines → Utilities. No core FunASR install or GPU is needed.
-- **Kokoro and Pocket TTS:** device-selection and completed-chunk ordering fixes for more reliable generation and pause/resume.
-- **[IndexTTS 2.5](docs/help/engines/index-tts.md):** updated isolated installation, passage emotion guidance, and per-chunk emotion strength in Library review.
-- **Strict Book Conversion V3 – Directed:** separates stable speaker Voice Type from passage delivery cues for Breeze and IndexTTS.
-
-**Update notes:** restart the backend and refresh the browser after updating. Gemini TTS requires its own API key; voice creation and synthesis may be billable. Google-hosted designs are separate from local reference samples. See the [Gemini TTS guide](docs/help/engines/gemini-tts.md) for setup, audition management, and provider limits.
-
-**Network security:** TTS-Story listens only on the local computer by default. Optional LAN access requires an explicit risk acknowledgment; see [Security and private reports](SECURITY.md) for setup and limitations. Report vulnerabilities privately, not in public issues.
-
-### Previous Updates
-
-- **Breeze API production workflow** - use selected TTS-Story voice samples for hosted, directed narration. Samples are uploaded as needed, isolated by production, reused on resume, and explicitly released from Breeze after delivery while local voices and audio are preserved.
-- **More resilient Breeze generation** - longer voice-upload timeouts, recovery controls for interrupted uploads, and configurable speech retries that check Breeze history first. Uncertain history results stop automatic retries; missing history can still result in duplicate charges. Set retries to zero to disable them.
-- **Stronger directed-text validation** - improved speaker detection when closing tags are mistyped, visible speaker/direction mismatch warnings, and a targeted repair for speaker blocks incorrectly closed with `[/direction]`. Invalid tags are blocked before generation.
-
-- **Breeze TTS 2 local integration** - PyTorch and community Q8 generation, voice design, cloning, and passage-level direction. Hosted commercial use requires an active paid subscription; local model restrictions still apply.
-- **Audio8 TTS integration** - added the compact multilingual Audio8 0.6B engine with isolated installation, 44.1 kHz output, transcript-conditioned voice cloning, safe chunk limits, and reproducible retry handling.
-- **On-demand TTS engine management** - initial setup now installs the lightweight TTS-Story core; local engines can be installed, removed, repaired, and monitored from Engine Settings, with each engine kept in its own isolated environment.
-- **LocalAI TTS integration** - connect to an existing self-hosted LocalAI server, discover compatible TTS models and server voices, or use transcript-ready reference voices from TTS-Story without installing duplicate model runtimes.
-- **Improved voice casting and speaker workflows** - strengthened Qwen3 voice-design prompts, added configurable candidates per speaker, improved bulk candidate generation, and made approved voice selections easier to review, filter, save, and reuse.
-- **More consistent projects and audiobook timing** - saved projects now use shared server-side storage across localhost, IP-address, and alternate browser URLs, while configurable pause-marker timing and improved section detection provide better control over narration structure.
-
-- Smarter LLM failover, configurable backup profiles, and individual speaker-profile generation.
-- More reliable OmniVoice narration with protected sentence endings and configurable terminal buffers.
-- Production-ready MP3/M4B exports with improved chapter metadata and rebuild handling.
-- More reliable cloud generation with configurable concurrency, retries, pause/resume, and recovery checkpoints.
-- Improved cross-platform installation and updates for Windows, Linux, macOS, Apple Silicon, and Pinokio.
-- Added Edge TTS, ElevenLabs, Microsoft Azure Speech, and OpenAI-compatible TTS, plus the illustrated in-app Help Center.
-
 # TTS-Story
 
-TTS-Story is a web-based, multi-voice text-to-speech application for creating narrated stories and audiobooks. It supports local CPU and GPU models, hosted speech providers, speaker tagging, voice cloning, optional LLM-assisted text preparation, chapter collections, chunk-level repair, and MP3/M4B export workflows.
+Turn a manuscript into a multi-voice audiobook. Cast speakers, direct their delivery, repair individual lines, and export chapters or a complete book. Run synthesis on your own CPU or GPU, or connect to a self-hosted or cloud engine.
+
+[Install TTS-Story](#installation) · [Generate your first audio](docs/help/start-here/quick-start.md) · [Compare engines](docs/help/engines/overview.md)
+
+## Recent updates
+
+- **Library security fix:** Library requests now validate job and file paths. Thanks to **Kayra ([@kayrastos](https://github.com/kayrastos)) / VELNAR** for reporting the issue privately and reviewing the fix. **Update and restart TTS-Story.** The app now listens on the local computer by default; enable LAN access under **Settings → Network & remote admin** only if you need it. See [network setup and private reporting](SECURITY.md).
+- **[Faster Audio Library](docs/help/library/audio-library.md):** Existing productions are indexed on first use, so later starts can show the saved listing while changes are checked in the background.
+- **[Claude text prep](docs/help/llm/cloud-providers.md):** Direct Anthropic support for manuscript prep and speaker profiles, with model discovery and fallback profiles. Based on work by [ToxicToucan](https://github.com/ToxicToucan).
+- **[Experimental opening-tag prep](docs/help/create-audio/speaker-tags.md):** Try an opening-tag-only prompt that converts model output back to paired tags. The standard directed prompt remains available.
 
 ## Interface tour
 
@@ -105,22 +68,16 @@ The redesigned Estudio interface, shown with Lewis Carroll's *Alice's Adventures
 
 ## Highlights
 
-- TTS engine options spanning local CPU, local GPU, self-hosted, and cloud generation.
-- Multi-speaker narration using tags such as `[narrator]...[/narrator]` and `[alice-female]...[/alice-female]`.
-- Shared reference-voice library for Chatterbox, VoxCPM, Qwen3 Clone, OmniVoice, Pocket TTS Clone, IndexTTS, Dot.TTS, Audio8 TTS, and Breeze TTS 2.
-- Built-in voices, custom Kokoro blends, reference cloning, and Qwen3/Breeze/OmniVoice/Gemini voice-design workflows.
-- Optional text preparation with Gemini, Atlas Cloud, OpenRouter, LM Studio, or Ollama, including configurable backup profiles.
-- Automatic chapter/section detection, separate chapter exports, and optional combined Full Story output.
-- Job queue with progress, ETA, pause/resume, cancellation, retry handling, and recovery checkpoints.
-- Audio Library with playback, metadata, chunk review, speaker regeneration, rebuilding, MP3 downloads, and M4B packaging.
-- Alternate Word Registry, per-speaker pitch/speed, pause markers, silence controls, and ACX-oriented processing.
-- Searchable, screenshot-guided Help Center included inside the application.
+- **Prepare:** Import a document, tag speakers and chapters, or use optional AI text prep with Claude, Gemini, Atlas Cloud, OpenRouter, LM Studio, or Ollama.
+- **Cast and direct:** Pick preset or blended voices, clone from reusable reference samples, or design new voices with compatible engines. Control delivery, pronunciation, pitch, speed, and pauses.
+- **Generate:** Run jobs with progress and ETA, pause and resume, and recover from interruptions. Output separate chapters, a combined story, or both.
+- **Review and export:** Listen by chapter, regenerate only the lines or speakers you need, edit metadata, and export MP3 or chaptered M4B. Guided Tours and searchable Help are built in.
 
 ## Installation
 
 Initial setup installs the lightweight TTS-Story application, shared audio tools, and core dependencies. It no longer downloads every local TTS engine or its model stack.
 
-On first launch, the welcome guide directs you to **Settings → Engine Settings**. Local engines can be installed individually with **Install Engine**; each local engine receives its own virtual environment and model/cache folder so its dependency versions cannot alter another engine or the TTS-Story core. Connected engines become available after their required server address, API key, model, or service settings are saved. Engine tabs are red when setup is required and green when ready. Only ready engines appear in the Generate-page engine selector. Installed local engines can also be removed from the same panel; TTS-Story warns before deleting that engine's isolated runtime and model downloads while keeping projects, generated audio, settings, and saved voices. Installation and removal logs remain visible after navigation or refresh, and TTS-Story offers an in-app backend restart when a completed engine change requires it.
+In **Settings → Engine Settings**, install only the local engines you need or configure a connected provider. Local engines use isolated environments. See [engine installation and removal](docs/help/settings/engine-management.md).
 
 ### Windows
 
@@ -209,31 +166,16 @@ For model-specific controls, languages, privacy, and limitations, see the [Engin
 
 ## Basic Workflow
 
-1. Open **Generate** and paste text or load a supported document.
-2. Optionally run **Prep Text** if the manuscript needs cleanup or speaker tagging.
-3. Review detected speakers, headings, sections, and text statistics.
-4. Select a TTS engine and assign a compatible voice to every speaker.
-5. Use **Quick Test** to confirm the voice, pitch, speed, and reference audio.
-6. Choose output format, chapter behavior, timing, and optional ACX-oriented processing.
-7. Select **Generate Audio** and monitor the Job Queue.
-8. Use the Audio Library to listen, repair individual chunks, regenerate speakers, rebuild audio, edit metadata, and export the final result.
+1. In **Generate**, paste text or import a document. Use **Prep Text** if needed, then review the speakers and sections.
+2. Select an engine, assign voices in **Cast**, and use **Quick Test** before starting a full job.
+3. Choose chapter and output options, then select **Generate Audio** and track progress in **Job Queue**.
+4. In **Audio Library**, listen, repair or rebuild as needed, and export the result.
 
-The complete screenshot-guided workflow is available in [Generate Your First Audio](docs/help/start-here/quick-start.md). See [Install, Remove, and Reinstall TTS Engines](docs/help/settings/engine-management.md) for optional-engine management and [LocalAI TTS](docs/help/engines/localai-tts.md) for self-hosted speech setup.
-
-Engine installation, removal, and backend restart remain localhost-only unless authenticated remote administration is explicitly enabled. This supports trusted LAN and reverse-proxy deployments without exposing destructive management actions by default.
+Follow the in-app **Guided Tours** or the [first-audio walkthrough](docs/help/start-here/quick-start.md).
 
 ## Voice Cloning
 
-1. Open **Available Voices → Voice Prompts**.
-2. Upload a clean WAV, MP3, M4A, FLAC, or OGG recording.
-3. Use approximately 10–15 seconds of one speaker with minimal noise, music, echo, or compression.
-4. Add an accurate transcript when the selected engine supports or requires one.
-5. Return to Generate, select a compatible cloning engine, and assign the prompt to the speaker.
-6. Quick Test the assignment before submitting a long project.
-
-Voice prompts can be renamed, previewed, filtered, bulk-uploaded, and reused across compatible engines. TTS-Story also provides access to the external [TTS Samples](https://github.com/yaph/tts-samples) library.
-
-See [Reference Voice Prompts](docs/help/voices/voice-prompts.md) and [Assign and Test Voices](docs/help/create-audio/assign-voices.md) for the complete workflow.
+In **Voices → Voice prompts**, upload a clean recording you have permission to use. Add an accurate transcript if the engine supports or requires it. Assign the sample to a speaker and preview it before generating a full job. See [Reference Voice Prompts](docs/help/voices/voice-prompts.md) for formats and recording guidance.
 
 ## Speaker Tags
 
@@ -251,43 +193,13 @@ See [Speaker and Expression Tags](docs/help/create-audio/speaker-tags.md).
 
 ## Performance Guidance
 
-- The first local run is not a meaningful speed benchmark; it may include model downloads, loading, transcription initialization, and kernel warmup.
-- Close games, image generators, local LLMs, and other GPU-heavy applications before loading a large TTS model.
-- Use FP16 or bfloat16 where supported to reduce VRAM. Float32 normally requires substantially more memory.
-- If CUDA runs out of memory, shorten the engine chunk size, move automatic transcription to CPU when available, or choose a lighter/local CPU/cloud engine.
-- KittenTTS, Pocket TTS, and Kokoro are the most practical CPU choices. CPU fallbacks for large cloning models may technically run but can be unsuitable for audiobook-length work.
-- Cloud speed depends on network latency, provider queues, quota, retry behavior, and configured concurrency. More parallel requests are not always faster.
-- Test one representative chapter before committing to a full book, and compare later chunks rather than the first preview.
-- Enable **Unload GPU model after job** when other applications need the VRAM between TTS-Story jobs.
-
-To collect exact installed package and model information for troubleshooting:
-
-```bash
-python scripts/engine_versions.py
-```
-
-Use `python scripts/engine_versions.py --json` for machine-readable output. See [Performance Tuning](docs/help/settings/performance.md) and [Generation Time and ETA](docs/help/jobs/generation-times.md) for more detail.
+Test one representative chapter before starting a full book; the first preview can include downloads and model warmup. For CPU use, start with Kokoro, Pocket TTS, or KittenTTS. If a GPU model runs out of memory, free VRAM, shorten the engine’s chunks, or switch to a lighter engine. See [Performance Tuning](docs/help/settings/performance.md) for more.
 
 ## Help and Troubleshooting
 
 Open the **Help** tab inside TTS-Story for searchable, screenshot-guided instructions. The **?** buttons beside interface controls open the relevant article directly. The same documentation is available under [`docs/help`](docs/help).
 
-Useful starting points:
-
-- [First-Run Checklist](docs/help/start-here/first-run.md)
-- [Choose the Right Engine](docs/help/start-here/choose-engine.md)
-- [Troubleshooting Checklist](docs/help/troubleshooting/overview.md)
-- [Cloud Credentials, Quota, and Network Errors](docs/help/troubleshooting/cloud-errors.md)
-- [GPU, CPU, Model, and Dependency Errors](docs/help/troubleshooting/gpu-cpu-errors.md)
-- [Prepare a Useful Issue Report](docs/help/troubleshooting/report-an-issue.md)
-
-Common first actions:
-
-- Run the current installer/update script after pulling changes.
-- Use `setup.bat --repair` or `./setup.sh --repair` when an environment is damaged.
-- Reduce chunk size and close other GPU applications after a CUDA out-of-memory error.
-- Re-fetch cloud voice/model catalogs after changing a key, region, endpoint, or account.
-- Preserve the exact error message and engine-version report when opening an issue.
+[First-run checklist](docs/help/start-here/first-run.md) · [Troubleshooting checklist](docs/help/troubleshooting/overview.md) · [Prepare an issue report](docs/help/troubleshooting/report-an-issue.md)
 
 ## Local Settings and Privacy
 
@@ -334,7 +246,7 @@ TTS-Story integrates the work of the following projects, authors, and providers.
 - [ElevenLabs](https://elevenlabs.io/) and [Replicate](https://replicate.com/) — hosted speech/model inference.
 - [OpenAI](https://openai.com/) — API conventions supported by our OpenAI-compatible TTS and LLM connections. A compatible endpoint may be operated by another provider; compatibility does not imply an OpenAI-hosted model.
 - [Google Gemini](https://ai.google.dev/) by Google — manuscript preparation plus optional cloud TTS and hosted voice design, using separate LLM and TTS API-key settings.
-- [Atlas Cloud](https://www.atlascloud.ai/) and [OpenRouter](https://openrouter.ai/) — LLM connections for manuscript preparation.
+- [Anthropic Claude](https://www.anthropic.com/), [Atlas Cloud](https://www.atlascloud.ai/), and [OpenRouter](https://openrouter.ai/) — LLM connections for manuscript preparation.
 - [Ollama](https://ollama.com/) and [LM Studio](https://lmstudio.ai/) — local LLM server connections for manuscript preparation.
 
 ### Audio tools, transcription, and supporting libraries
@@ -344,7 +256,7 @@ TTS-Story integrates the work of the following projects, authors, and providers.
 - [FunASR](https://github.com/modelscope/FunASR) and [SenseVoice](https://github.com/FunAudioLLM/SenseVoice) by their respective teams — automatic reference-sample transcription.
 - [eSpeak NG](https://github.com/espeak-ng/espeak-ng) and [Misaki](https://github.com/hexgrad/misaki) — pronunciation/phonemization support for applicable engines.
 - [PyTorch](https://pytorch.org/), [Hugging Face Transformers](https://github.com/huggingface/transformers), and [Hugging Face Hub](https://github.com/huggingface/huggingface_hub) — model execution, loading, and distribution; optional [FlashAttention](https://github.com/Dao-AILab/flash-attention) by Dao-AILab and contributors.
-- [Flask](https://flask.palletsprojects.com/) by Pallets and [Flask-CORS](https://github.com/corydolphin/flask-cors) — web application and cross-origin support.
+- [Flask](https://flask.palletsprojects.com/) by Pallets — web application framework.
 - [NumPy](https://numpy.org/), [SciPy](https://scipy.org/), [librosa](https://librosa.org/), [SoundFile](https://github.com/bastibe/python-soundfile), [pydub](https://github.com/jiaaro/pydub), and [pyloudnorm](https://github.com/csteinmetz1/pyloudnorm) — numerical, waveform, and loudness processing.
 - Document import and help rendering use [python-docx](https://python-docx.readthedocs.io/), [pypdf](https://pypdf.readthedocs.io/), [EbookLib](https://github.com/aerkalov/ebooklib), [Beautiful Soup](https://www.crummy.com/software/BeautifulSoup/), [striprtf](https://github.com/joshy/striprtf), [odfpy](https://github.com/eea/odfpy), and [Python-Markdown](https://python-markdown.github.io/).
 - [TTS Samples](https://github.com/yaph/tts-samples) by yaph — external sample library; respect the rights and terms of each reference recording.
@@ -353,4 +265,6 @@ These are project acknowledgements, not an exhaustive transitive-dependency or l
 
 ## Support
 
-For bugs, feature requests, or questions, open an issue on the [TTS-Story GitHub repository](https://github.com/Xerophayze/TTS-Story/issues).
+For bugs and feature requests, open a [GitHub issue](https://github.com/Xerophayze/TTS-Story/issues). Report vulnerabilities [privately](SECURITY.md) instead.
+
+[Support TTS-Story and our other projects](https://xerophayze.com/store.html?category=patron+support).
