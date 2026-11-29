@@ -764,7 +764,7 @@
                     <button type="button" class="settings-nav-item is-active" data-settings-section="engine-settings-group" aria-current="page"><span class="ms" aria-hidden="true">memory</span><span class="settings-nav-label">Engines</span></button>
                     <button type="button" class="settings-nav-item" data-settings-section="audio-settings-group"><span class="ms" aria-hidden="true">graphic_eq</span><span class="settings-nav-label">Audio &amp; generation</span></button>
                     <button type="button" class="settings-nav-item" data-settings-section="gemini-settings-group"><span class="ms" aria-hidden="true">auto_fix_high</span><span class="settings-nav-label">Text prep (LLM)</span></button>
-                    <button type="button" class="settings-nav-item" data-settings-section="remote-admin-settings-group"><span class="ms" aria-hidden="true">lock</span><span class="settings-nav-label">Remote admin</span></button>
+                    <button type="button" class="settings-nav-item" data-settings-section="remote-admin-settings-group"><span class="ms" aria-hidden="true">lock</span><span class="settings-nav-label">Network &amp; remote admin</span></button>
                 </nav>
                 <div class="settings-pane" id="settings-pane">
             <div class="settings-accordion">
@@ -2275,16 +2275,34 @@
                 <!-- Remote admin -->
                 <div class="settings-group collapsed" id="remote-admin-settings-group">
                     <div class="settings-group-header" data-toggle="settings-group">
-                        <h3>Remote admin</h3>
+                        <h3>Network &amp; remote admin</h3>
                     </div>
                     <div class="settings-group-content">
                         <section class="settings-section settings-section-narrow" aria-labelledby="settings-remote-title">
                             <div class="settings-section-head">
                                 <div class="settings-section-title-row">
-                                    <h2 class="settings-section-title" id="settings-remote-title">Remote admin</h2>
+                                    <h2 class="settings-section-title" id="settings-remote-title">Network &amp; remote admin</h2>
                                     <button type="button" class="help-icon" data-help-id="engine-management" aria-label="Help: Remote engine management">?</button>
                                 </div>
                                 <p class="settings-section-desc">Engine install, removal and backend restart are local-only by default. Enable authenticated remote management only behind a trusted network or a secured reverse proxy.</p>
+                            </div>
+                            <div class="settings-card" id="lan-access-card">
+                                <div class="settings-card-head"><h4 class="settings-card-title">Local network access</h4></div>
+                                <p class="callout-warning warning-text">Network users may access your stories, audio, settings and API keys. Passwords sent over HTTP are not encrypted. Use only a trusted network; for remote access use an authenticated HTTPS proxy. Never expose TTS-Story directly to the internet.</p>
+                                <fieldset id="lan-access-controls" aria-label="Local network access controls" disabled>
+                                <label class="toggle-card" for="lan-access-enabled">
+                                    <span class="toggle-card-text"><span class="toggle-card-title">Allow access from the local network</span><span class="toggle-card-desc">Disabled by default. Changing this requires a backend restart.</span></span>
+                                    <input type="checkbox" class="switch" id="lan-access-enabled">
+                                </label>
+                                <div class="form-group">
+                                    <label for="lan-access-password">Optional network password</label>
+                                    <input type="password" id="lan-access-password" autocomplete="new-password" maxlength="1024" placeholder="Leave blank to keep current password">
+                                    <small>At least 12 characters. Browser login username: tts. Stored as a hash. A password alone does not encrypt HTTP traffic.</small>
+                                </div>
+                                <label><input type="checkbox" id="lan-access-clear-password"> Remove the saved network password (network access will not require a login)</label>
+                                <label><input type="checkbox" id="lan-access-acknowledge"> I understand the network risks, including unencrypted HTTP and access without a password if none is set.</label>
+                                <div class="settings-card-actions engine-setup-status"><button type="button" class="btn btn-ghost" id="lan-access-save">Save network access</button><button type="button" class="btn btn-ghost" id="lan-access-restart">Restart TTS-Story</button><span id="lan-access-status" role="status" aria-live="polite" class="help-text engine-setup-status-text"></span></div>
+                                </fieldset>
                             </div>
                             <label class="toggle-card" for="remote-engine-management-enabled">
                                 <span class="toggle-card-text"><span class="toggle-card-title">Allow authenticated remote engine management</span><span class="toggle-card-desc">Must first be enabled from localhost or in the local config file.</span></span>
@@ -3301,7 +3319,7 @@
     <script src="/static/js/queue.js?v=9"></script>
 <script src="/static/js/library.js?v=66"></script>
     <script src="/static/js/voice-manager.js?v=19"></script>
-<script src="/static/js/settings.js?v=39"></script>
+<script src="/static/js/settings.js?v=40"></script>
     <script src="/static/js/tutorial.js?v=10"></script>
     <script src="/static/js/studio.js?v=1"></script>
     <script src="/static/js/manuscript-view.js?v=1"></script>

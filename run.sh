@@ -151,7 +151,7 @@ echo
 export TTS_STORY_RESTARTABLE=1
 while true; do
     set +e
-    python app.py
+    python app.py "$@"
     SERVER_EXIT_CODE=$?
     set -e
     if [ "$SERVER_EXIT_CODE" -eq 75 ]; then

@@ -2,7 +2,6 @@
 TTS-Story - Web-based TTS application
 """
 from flask import Flask, render_template, request, jsonify, send_file, Response, abort
-from flask_cors import CORS
 import base64
 import asyncio
 import webbrowser
@@ -39,7 +38,9 @@ from pathlib import Path
 from time import perf_counter
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
+from urllib.parse import urlsplit
 from werkzeug.utils import secure_filename
+from werkzeug.security import check_password_hash, generate_password_hash
 import soundfile as sf
 
 from src.audio_effects import VoiceFXSettings
@@ -195,8 +196,22 @@ logging.getLogger('werkzeug').setLevel(logging.WARNING)
 
 # Initialize Flask app
 app = Flask(__name__)
-CORS(app)
+app.config['TTS_STORY_LAN_MODE'] = False
+app.config['TTS_STORY_LAN_PASSWORD'] = ''
+app.config['TTS_STORY_LAN_PASSWORD_HASH'] = ''
+app.config['TTS_STORY_PUBLIC_ORIGIN'] = ''
 app.register_blueprint(create_help_blueprint())
+
+
+@app.after_request
+def _security_response_headers(response):
+    response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    response.headers.setdefault('X-Frame-Options', 'DENY')
+    response.headers.setdefault('Referrer-Policy', 'no-referrer')
+    if request.path.startswith('/api/'):
+        response.headers['Cache-Control'] = 'no-store'
+    return response
+
 
 # Configuration
 CONFIG_FILE = "config.json"
@@ -530,9 +545,13 @@ DEFAULT_CONFIG = {
     "cleanup_vram_after_job": False,
     "remote_engine_management_enabled": False,
     "remote_engine_management_token": "",
+    "lan_access_enabled": False,
+    "lan_access_risk_acknowledged": False,
+    "lan_password_hash": "",
 }
 
 SECRET_CONFIG_KEYS = {
+    "lan_password_hash",
     "anthropic_api_key",
     "atlas_cloud_api_key",
     "openrouter_api_key",
@@ -1495,20 +1514,94 @@ _LIBRARY_INDEX_STATE = {"running": False, "generation": 0, "error": None, "root"
 LIBRARY_INDEX_PATH = JOBS_DATA_DIR / "library-index.sqlite3"
 
 
+def _safe_job_child(root: Path, job_id: str) -> Path:
+    """Return a direct child of root, rejecting traversal and escaping symlinks."""
+    if not isinstance(job_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", job_id):
+        raise ValueError("Invalid job identifier")
+    if re.fullmatch(r'(?i:con|prn|aux|nul|com[1-9]|lpt[1-9])', job_id):
+        raise ValueError("Invalid job identifier")
+    resolved_root = root.resolve()
+    candidate = resolved_root / job_id
+    child = candidate.resolve()
+    if child.parent != resolved_root or os.path.normcase(str(child)) != os.path.normcase(str(candidate)):
+        raise ValueError("Job path escapes its allowed directory")
+    return child
+
+
+def _safe_job_file(job_dir: Path, relative: str) -> Path:
+    """Resolve a job-relative file without following paths outside the job."""
+    rel = Path(relative)
+    if rel.is_absolute() or '..' in rel.parts:
+        raise ValueError('Invalid file path')
+    root = job_dir.resolve()
+    result = (root / rel).resolve()
+    if result == root or root not in result.parents:
+        raise ValueError('Invalid file path')
+    return result
+
+
+@app.before_request
+def _protect_browser_and_network_access():
+    """Block cross-origin browser requests and DNS rebinding on local installs."""
+    try:
+        host = urlsplit('//' + request.host).hostname
+        if not app.config['TTS_STORY_LAN_MODE']:
+            if host not in {'localhost', '127.0.0.1', '::1'}:
+                return jsonify({'success': False, 'error': 'Invalid host for local access'}), 403
+            if request.remote_addr not in {'127.0.0.1', '::1'}:
+                return jsonify({'success': False, 'error': 'Remote access is not enabled'}), 403
+            if any(request.headers.get(name) for name in ('Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host', 'X-Real-IP')):
+                return jsonify({'success': False, 'error': 'Forwarded access requires LAN mode'}), 403
+        origin = request.headers.get('Origin')
+        expected = app.config['TTS_STORY_PUBLIC_ORIGIN'] or request.host_url.rstrip('/')
+        if origin and origin.rstrip('/') != expected.rstrip('/'):
+            return jsonify({'success': False, 'error': 'Cross-origin requests are not allowed'}), 403
+        if request.headers.get('Sec-Fetch-Site', '').lower() == 'cross-site':
+            return jsonify({'success': False, 'error': 'Cross-site requests are not allowed'}), 403
+        password = app.config['TTS_STORY_LAN_PASSWORD']
+        password_hash = app.config['TTS_STORY_LAN_PASSWORD_HASH']
+        if app.config['TTS_STORY_LAN_MODE'] and (password or password_hash):
+            credentials = request.authorization
+            valid_password = False
+            if credentials and credentials.type.lower() == 'basic' and credentials.username == 'tts':
+                supplied = credentials.password or ''
+                valid_password = (hmac.compare_digest(supplied.encode('utf-8'), password.encode('utf-8'))
+                                  if password else check_password_hash(password_hash, supplied))
+            if not valid_password:
+                return Response('Authentication required', 401, {'WWW-Authenticate': 'Basic realm="TTS-Story", charset="UTF-8"'})
+    except (ValueError, UnicodeError):
+        return jsonify({'success': False, 'error': 'Invalid request headers'}), 400
+    return None
+
+
+@app.before_request
+def _validate_job_route_paths():
+    """Reject unsafe job IDs consistently before any job route can run."""
+    job_id = (request.view_args or {}).get('job_id')
+    if job_id is None:
+        return None
+    try:
+        _safe_job_child(OUTPUT_DIR, job_id)
+        _safe_job_child(JOBS_DATA_DIR, job_id)
+    except (ValueError, OSError, RuntimeError):
+        return jsonify({'success': False, 'error': 'Invalid job identifier or path'}), 400
+    return None
+
+
 def _job_dir_from_entry(job_id: str, job_entry: Dict[str, Any]) -> Path:
+    expected_root = _safe_job_child(OUTPUT_DIR, job_id)
     directory = job_entry.get("job_dir")
     if directory:
         candidate = Path(directory)
         try:
             resolved = candidate.resolve()
-            expected_root = (OUTPUT_DIR / job_id).resolve()
             if resolved == expected_root:
                 return resolved
             if expected_root in resolved.parents:
                 return resolved
         except Exception:
             pass
-    return OUTPUT_DIR / job_id
+    return expected_root
 
 
 def _chunk_file_url(job_id: str, relative_path: Optional[str]) -> Optional[str]:
@@ -2464,10 +2557,10 @@ def _archive_old_jobs(max_jobs: int = 500) -> None:
         ).fetchall()
     for row in to_archive:
         job_id = row["job_id"]
-        job_audio_dir = OUTPUT_DIR / job_id
-        job_data_dir = JOBS_DATA_DIR / job_id
-        archive_root = JOBS_ARCHIVE_DIR / job_id
         try:
+            job_audio_dir = _safe_job_child(OUTPUT_DIR, job_id)
+            job_data_dir = _safe_job_child(JOBS_DATA_DIR, job_id)
+            archive_root = _safe_job_child(JOBS_ARCHIVE_DIR, job_id)
             archive_root.mkdir(parents=True, exist_ok=True)
             if job_audio_dir.exists():
                 shutil.move(str(job_audio_dir), str(archive_root / "audio"))
@@ -9861,6 +9954,7 @@ def settings():
     if request.method == 'GET':
         config = load_config()
         config["remote_engine_management_token"] = ""
+        config["lan_password_hash"] = ""
         return jsonify({
             "success": True,
             "settings": config
@@ -9868,6 +9962,8 @@ def settings():
     else:
         try:
             new_settings = request.json or {}
+            if any(key in new_settings for key in ('lan_access_enabled', 'lan_access_risk_acknowledged', 'lan_password_hash')):
+                return jsonify({'success': False, 'error': 'Use the LAN access settings control to change network security.'}), 403
             current_config = load_config()
             protected_keys = {
                 "remote_engine_management_enabled",
@@ -9908,6 +10004,42 @@ def settings():
                 "success": False,
                 "error": str(e)
             }), 400
+
+
+@app.route('/api/security/lan', methods=['GET', 'POST'])
+def lan_access_settings():
+    """Configure LAN access locally; changes take effect only on restart."""
+    config = load_config()
+    can_manage = (_is_local_management_request()
+                  and urlsplit('//' + request.host).hostname in {'localhost', '127.0.0.1', '::1'})
+    if request.method == 'GET':
+        return jsonify({'success': True, 'can_manage': can_manage, 'enabled': bool(config.get('lan_access_enabled')),
+                        'active': bool(app.config['TTS_STORY_LAN_MODE']),
+                        'password_configured': bool(config.get('lan_password_hash')),
+                        'restart_required': (bool(config.get('lan_access_enabled')) != bool(app.config['TTS_STORY_LAN_MODE'])
+                                             or (bool(config.get('lan_access_enabled')) and config.get('lan_password_hash', '') != app.config['TTS_STORY_LAN_PASSWORD_HASH']))})
+    if not can_manage:
+        return jsonify({'success': False, 'error': 'LAN access can only be changed from the computer running TTS-Story.'}), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get('enabled'), bool):
+        return jsonify({'success': False, 'error': 'Select whether LAN access is enabled.'}), 400
+    enabled = data['enabled']
+    if enabled and data.get('acknowledge_risks') is not True:
+        return jsonify({'success': False, 'error': 'Acknowledge the LAN security risks before enabling access.'}), 400
+    password = data.get('password', '')
+    if not isinstance(password, str) or len(password) > 1024 or (password and len(password) < 12):
+        return jsonify({'success': False, 'error': 'A password must be between 12 and 1024 characters.'}), 400
+    if password and data.get('clear_password') is True:
+        return jsonify({'success': False, 'error': 'Choose a new password or remove the existing password, not both.'}), 400
+    if password:
+        config['lan_password_hash'] = generate_password_hash(password)
+    elif data.get('clear_password') is True:
+        config['lan_password_hash'] = ''
+    config['lan_access_enabled'] = enabled
+    config['lan_access_risk_acknowledged'] = enabled
+    save_config(config)
+    return jsonify({'success': True, 'enabled': enabled, 'password_configured': bool(config.get('lan_password_hash')),
+                    'restart_required': True})
 
 
 @app.route('/api/gemini/models', methods=['POST'])
@@ -10221,7 +10353,7 @@ def clear_all_jobs():
                 with queue_lock:
                     jobs.pop(job_id, None)
 
-                job_data_dir = JOBS_DATA_DIR / job_id
+                job_data_dir = _safe_job_child(JOBS_DATA_DIR, job_id)
                 if job_data_dir.exists():
                     try:
                         shutil.rmtree(job_data_dir, onerror=handle_remove_readonly)
@@ -10256,7 +10388,7 @@ def clear_all_jobs():
                     with _get_jobs_db_connection() as conn:
                         conn.execute("DELETE FROM jobs WHERE job_id=?", (job_id,))
                         conn.commit()
-                    job_data_dir = JOBS_DATA_DIR / job_id
+                    job_data_dir = _safe_job_child(JOBS_DATA_DIR, job_id)
                     if job_data_dir.exists():
                         shutil.rmtree(job_data_dir, onerror=handle_remove_readonly)
                     if db_status not in {"completed", "done", "review"} and job_dir and job_dir.exists():
@@ -10317,7 +10449,7 @@ def delete_job(job_id: str):
             jobs.pop(job_id, None)
 
         # Always delete the job metadata folder (data/jobs/<job_id>/).
-        job_data_dir = JOBS_DATA_DIR / job_id
+        job_data_dir = _safe_job_child(JOBS_DATA_DIR, job_id)
         if job_data_dir.exists():
             try:
                 shutil.rmtree(job_data_dir, onerror=handle_remove_readonly)
@@ -11310,13 +11442,13 @@ def download_audio(job_id):
         job_dir = OUTPUT_DIR / job_id
 
         if requested_file:
-            safe_relative = Path(requested_file)
-            if safe_relative.is_absolute() or ".." in safe_relative.parts:
+            try:
+                candidate_path = _safe_job_file(job_dir, requested_file)
+            except (ValueError, OSError, RuntimeError):
                 return jsonify({
                     "success": False,
                     "error": "Invalid file path"
                 }), 400
-            candidate_path = job_dir / safe_relative
             if candidate_path.exists():
                 file_path = candidate_path
                 output_format = candidate_path.suffix.lstrip('.')
@@ -11327,14 +11459,14 @@ def download_audio(job_id):
             if full_story:
                 rel_path = full_story.get("relative_path") or full_story.get("output_file")
                 if rel_path:
-                    candidate = job_dir / Path(rel_path)
+                    candidate = _safe_job_file(job_dir, rel_path)
                     if candidate.exists():
                         file_path = candidate
                         output_format = candidate.suffix.lstrip('.')
 
         if file_path is None:
             for ext in [output_format, 'mp3', 'wav', 'ogg']:
-                test_path = job_dir / f"output.{ext}"
+                test_path = _safe_job_file(job_dir, f"output.{ext}")
                 if test_path.exists():
                     file_path = test_path
                     output_format = ext
@@ -11398,7 +11530,7 @@ def download_audio_bundle(job_id):
                 rel_path = chapter.get("relative_path")
                 if not rel_path:
                     continue
-                file_path = job_dir / Path(rel_path)
+                file_path = _safe_job_file(job_dir, rel_path)
                 if not file_path.exists():
                     continue
                 arc_name = Path(rel_path).as_posix()
@@ -11407,7 +11539,7 @@ def download_audio_bundle(job_id):
             if full_story:
                 rel_path = full_story.get("relative_path")
                 if rel_path:
-                    file_path = job_dir / Path(rel_path)
+                    file_path = _safe_job_file(job_dir, rel_path)
                     if file_path.exists():
                         arc_name = Path(rel_path).as_posix()
                         zip_file.write(file_path, arcname=arc_name)
@@ -11482,7 +11614,7 @@ def download_m4b(job_id):
             relative_path = chapter.get("relative_path")
             if not relative_path:
                 continue
-            chapter_path = job_dir / relative_path
+            chapter_path = _safe_job_file(job_dir, relative_path)
             if chapter_path.exists():
                 chapter_files.append(str(chapter_path))
                 chapter_metadata.append({
@@ -11723,6 +11855,11 @@ def _scan_library_listing(job_dirs=None):
             continue
 
         job_id = job_dir.name
+        try:
+            _safe_job_child(OUTPUT_DIR, job_id)
+        except (ValueError, OSError, RuntimeError):
+            logger.warning('Ignoring unsafe library directory %r', job_id)
+            continue
         metadata = load_job_metadata(job_dir)
 
         if metadata and (metadata.get("chapters") or metadata.get("books") or metadata.get("full_story")):
@@ -12082,6 +12219,11 @@ def _reconcile_library_index():
         directories = {p.name: p for p in OUTPUT_DIR.iterdir() if p.is_dir()}
         updated = {}
         for job_id, job_dir in directories.items():
+            try:
+                _safe_job_child(OUTPUT_DIR, job_id)
+            except (ValueError, OSError, RuntimeError):
+                logger.warning('Ignoring unsafe library directory %r', job_id)
+                continue
             previous = records.get(job_id)
             if previous and _library_index_signature(job_dir, previous[1]) == previous[0]:
                 updated[job_id] = previous
@@ -13474,7 +13616,8 @@ def repair_library_job(job_id):
 def delete_library_item(job_id):
     """Delete a library item"""
     try:
-        job_dir = OUTPUT_DIR / job_id
+        job_dir = _safe_job_child(OUTPUT_DIR, job_id)
+        job_data_dir = _safe_job_child(JOBS_DATA_DIR, job_id)
         
         if not job_dir.exists():
             return jsonify({
@@ -13484,7 +13627,7 @@ def delete_library_item(job_id):
         
         # Delete both persisted job-side data and Library audio. The helper
         # retries transient Windows locks and verifies each path is truly gone.
-        remove_directory_with_retries(JOBS_DATA_DIR / job_id)
+        remove_directory_with_retries(job_data_dir)
         remove_directory_with_retries(job_dir)
 
         with queue_lock:
@@ -13525,6 +13668,7 @@ def clear_library():
             import shutil
             for job_dir in OUTPUT_DIR.iterdir():
                 if job_dir.is_dir():
+                    _safe_job_child(OUTPUT_DIR, job_dir.name)
                     shutil.rmtree(job_dir, onerror=handle_remove_readonly)
         
         # Clear jobs dict
@@ -14283,6 +14427,11 @@ def _exit_for_supervised_restart() -> None:
 
 def _is_local_management_request() -> bool:
     """Return true only for a direct loopback request."""
+    # A reverse proxy on loopback must not confer local-admin privileges on
+    # its remote clients. Treat forwarded requests as remote, without trusting
+    # the user-controlled forwarded address for authorization.
+    if any(request.headers.get(name) for name in ('Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host', 'X-Real-IP')):
+        return False
     return request.remote_addr in {"127.0.0.1", "::1", None}
 
 
@@ -14884,6 +15033,11 @@ def _cleanup_orphaned_regen_folders():
         for job_dir in OUTPUT_DIR.iterdir():
             if not job_dir.is_dir():
                 continue
+            try:
+                _safe_job_child(OUTPUT_DIR, job_dir.name)
+            except (ValueError, OSError, RuntimeError):
+                logger.warning('Ignoring unsafe cleanup directory %r', job_dir.name)
+                continue
             for item in job_dir.iterdir():
                 if item.is_dir() and item.name.startswith("chunk_regen_"):
                     try:
@@ -14911,7 +15065,51 @@ def _cleanup_orphaned_regen_folders():
         logger.info("Cleaned up %d orphaned chunk regen temp folders", cleaned)
 
 
+def _configure_network_access(argv=None, environ=None, input_fn=input, saved_config=None):
+    """Use loopback by default; require an explicit warning and consent for LAN."""
+    argv = sys.argv[1:] if argv is None else argv
+    use_local_config = environ is None
+    environ = os.environ if environ is None else environ
+    saved_config = load_config() if saved_config is None and use_local_config else (saved_config or {})
+    saved_lan = saved_config.get('lan_access_enabled') is True
+    if saved_lan and saved_config.get('lan_access_risk_acknowledged') is not True:
+        raise SystemExit('LAN access not enabled: saved risk acknowledgment is missing.')
+    lan = '--listen-lan' in argv or environ.get('TTS_STORY_LAN') == '1' or saved_lan
+    if not lan:
+        app.config.update(TTS_STORY_LAN_MODE=False, TTS_STORY_LAN_PASSWORD='', TTS_STORY_LAN_PASSWORD_HASH='', TTS_STORY_PUBLIC_ORIGIN='')
+        return '127.0.0.1'
+    print('\nSECURITY WARNING: LAN access exposes TTS-Story, its files and API keys to network users. '
+          'It does not provide HTTPS. Use only on a trusted network; use an authenticated HTTPS proxy '
+          'for remote access. Set TTS_STORY_LAN_PASSWORD to enable optional HTTP Basic authentication.\n', flush=True)
+    acknowledged = '--acknowledge-lan-risk' in argv or environ.get('TTS_STORY_ACKNOWLEDGE_LAN_RISK') == '1' or saved_lan
+    if not acknowledged:
+        try:
+            acknowledged = input_fn('Type I UNDERSTAND to enable LAN access: ').strip() == 'I UNDERSTAND'
+        except (EOFError, KeyboardInterrupt):
+            acknowledged = False
+    if not acknowledged:
+        raise SystemExit('LAN access not enabled: risk acknowledgment required.')
+    password = environ.get('TTS_STORY_LAN_PASSWORD', '')
+    if password and len(password) < 12:
+        raise SystemExit('TTS_STORY_LAN_PASSWORD must contain at least 12 characters.')
+    public_origin = environ.get('TTS_STORY_PUBLIC_ORIGIN', '').rstrip('/')
+    if public_origin:
+        parsed = urlsplit(public_origin)
+        if parsed.scheme not in {'http', 'https'} or not parsed.netloc or parsed.path or parsed.query or parsed.fragment or parsed.username:
+            raise SystemExit('TTS_STORY_PUBLIC_ORIGIN must be an HTTP(S) origin without a path.')
+    password_hash = '' if password else str(saved_config.get('lan_password_hash') or '')
+    if password_hash:
+        try:
+            check_password_hash(password_hash, '')
+        except (ValueError, TypeError):
+            raise SystemExit('Saved LAN password is invalid; correct the local settings before starting.') from None
+    app.config.update(TTS_STORY_LAN_MODE=True, TTS_STORY_LAN_PASSWORD=password, TTS_STORY_LAN_PASSWORD_HASH=password_hash,
+                      TTS_STORY_PUBLIC_ORIGIN=public_origin)
+    return '0.0.0.0'
+
+
 if __name__ == '__main__':
+    bind_host = _configure_network_access()
     logger.info("Starting TTS-Story server")
     _init_jobs_db()
     _purge_stale_jobs()
@@ -14922,4 +15120,4 @@ if __name__ == '__main__':
     _cleanup_orphaned_regen_folders()
     if os.environ.get("WERKZEUG_RUN_MAIN") != "true" and os.environ.get("TTS_STORY_SKIP_BROWSER") != "1":
         threading.Timer(1.5, lambda: webbrowser.open("http://localhost:5000")).start()
-    app.run(host='0.0.0.0', port=5000, debug=True, use_reloader=False)
+    app.run(host=bind_host, port=5000, debug=False, use_reloader=False)

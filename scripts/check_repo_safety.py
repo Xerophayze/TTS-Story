@@ -16,6 +16,7 @@ from pathlib import Path, PurePosixPath
 
 
 SECRET_CONFIG_KEYS = {
+    "lan_password_hash",
     "anthropic_api_key",
     "breeze_api_key",
     "atlas_cloud_api_key",

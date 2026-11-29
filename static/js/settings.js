@@ -418,6 +418,10 @@ async function restartTtsStoryBackend(button) {
                 const probe = await fetch(`/api/system/status?restart=${Date.now()}`, {
                     cache: 'no-store',
                 });
+                if (button.id === 'lan-access-restart' && probe.status === 401) {
+                    window.location.reload(); // Let the browser prompt for the new network password.
+                    return;
+                }
                 if (!probe.ok) continue;
                 const current = await probe.json();
                 if (current.success && current.instance_id && current.instance_id !== previousInstance) {
@@ -1363,6 +1367,52 @@ function setupOmniVoicePerformancePreset() {
     syncOmniVoicePerformancePreset();
 }
 
+async function loadLanAccessSettings() {
+    const status = document.getElementById('lan-access-status');
+    try {
+        const response = await fetch('/api/security/lan', {cache: 'no-store'});
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error(data.error || 'Unable to load network settings.');
+        const enabled = document.getElementById('lan-access-enabled');
+        if (enabled) enabled.checked = Boolean(data.enabled);
+        const fields = document.getElementById('lan-access-controls');
+        if (fields) fields.disabled = !data.can_manage;
+        if (status) status.textContent = data.can_manage
+            ? `${data.active ? 'Network access is active.' : 'Network access is off.'} ${data.password_configured ? 'A network password is saved.' : 'No network password is saved.'}${data.restart_required ? ' Restart the backend to apply changes.' : ''}`
+            : 'To change network access, open TTS-Story on the computer running it.';
+    } catch (error) {
+        if (status) status.textContent = error.message || 'Unable to load network settings.';
+    }
+}
+
+async function saveLanAccessSettings() {
+    const enabled = Boolean(document.getElementById('lan-access-enabled')?.checked);
+    const password = document.getElementById('lan-access-password');
+    const status = document.getElementById('lan-access-status');
+    const button = document.getElementById('lan-access-save');
+    if (enabled && !document.getElementById('lan-access-acknowledge')?.checked) {
+        if (status) status.textContent = 'Please acknowledge the network risks before enabling LAN access.';
+        return;
+    }
+    if (button) button.disabled = true;
+    try {
+        const response = await fetch('/api/security/lan', {method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({enabled, password: password?.value || '',
+                clear_password: Boolean(document.getElementById('lan-access-clear-password')?.checked),
+                acknowledge_risks: Boolean(document.getElementById('lan-access-acknowledge')?.checked)})});
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error(data.error || 'Unable to save network settings.');
+        if (password) password.value = '';
+        const clear = document.getElementById('lan-access-clear-password');
+        if (clear) clear.checked = false;
+        if (status) status.textContent = `Saved. Restart the TTS-Story backend to apply. ${data.password_configured ? 'A network password is saved.' : 'No network password is saved.'}`;
+    } catch (error) {
+        if (status) status.textContent = error.message || 'Unable to save network settings.';
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
 // Setup event listeners
 function setupSettingsListeners() {
     // Speed slider
@@ -1377,6 +1427,9 @@ function setupSettingsListeners() {
     
     // Reset settings
     document.getElementById('reset-settings-btn').addEventListener('click', resetSettings);
+    document.getElementById('lan-access-save')?.addEventListener('click', saveLanAccessSettings);
+    document.getElementById('lan-access-restart')?.addEventListener('click', event => restartTtsStoryBackend(event.currentTarget));
+    loadLanAccessSettings();
 
     document.getElementById('generate-remote-engine-management-token')?.addEventListener('click', () => {
         const bytes = new Uint8Array(32);

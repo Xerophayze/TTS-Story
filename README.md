@@ -22,6 +22,8 @@ If you appreciate what we do and would like to support ongoing development:
 
 **Update notes:** restart the backend and refresh the browser after updating. Gemini TTS requires its own API key; voice creation and synthesis may be billable. Google-hosted designs are separate from local reference samples. See the [Gemini TTS guide](docs/help/engines/gemini-tts.md) for setup, audition management, and provider limits.
 
+**Network security:** TTS-Story listens only on the local computer by default. Optional LAN access requires an explicit risk acknowledgment; see [Security and private reports](SECURITY.md) for setup and limitations. Report vulnerabilities privately, not in public issues.
+
 ### Previous Updates
 
 - **Breeze API production workflow** - use selected TTS-Story voice samples for hosted, directed narration. Samples are uploaded as needed, isolated by production, reused on resume, and explicitly released from Breeze after delivery while local voices and audio are preserved.
