@@ -1,6 +1,6 @@
 # Docker deployment
 
-Docker is an optional, experimental Linux x86-64 deployment for the TTS-Story web app and connected cloud or self-hosted providers. It is separate from the Windows, Linux/macOS and Pinokio installers. The Compose service has its own data volumes and uses host port **5001**, leaving the native app's port 5000 alone. Use a current Docker Engine (28 or later, or current Docker Desktop) and Compose v2.
+Docker is an optional, experimental Linux x86-64 deployment for TTS-Story. The base image connects to cloud or self-hosted providers; the optional overlays add a local KittenTTS CPU engine or a CUDA runtime. It is separate from the Windows, Linux/macOS and Pinokio installers. The Compose service has its own data volumes and uses host port **5001**, leaving the native app's port 5000 alone. Use a current Docker Engine (28 or later, or current Docker Desktop) and Compose v2.
 
 ## Building locally
 
@@ -22,7 +22,26 @@ docker compose pull
 docker compose up -d --no-build --wait
 ```
 
-The separate `cuda` build target is experimental. It provides CUDA-enabled PyTorch, but neither it nor the CPU image bundles model weights or isolated local engines. Installing local engines from the web UI in a container is not part of this baseline. An NVIDIA-enabled host runtime is required for GPU passthrough.
+## Experimental NVIDIA build
+
+The optional CUDA overlay provides CUDA-enabled PyTorch and requests one NVIDIA GPU. It requires a working NVIDIA-enabled Docker runtime on the host. This image does not bundle model weights or isolated local engines; CUDA availability alone does not establish compatibility with a particular TTS engine.
+
+```sh
+docker compose -f compose.yaml -f compose.cuda.yaml up -d --build --wait
+docker compose -f compose.yaml -f compose.cuda.yaml exec tts-story python -c 'import torch; print(torch.cuda.get_device_name(0))'
+```
+
+Use the same pair of Compose files when managing that deployment. The overlay keeps the base port mapping and volumes. Run it as a separate Compose project with another host port if you also want to keep the CPU container running.
+
+## Experimental local KittenTTS (CPU)
+
+Use this overlay instead of the CUDA overlay to build KittenTTS into the image:
+
+```sh
+docker compose -f compose.yaml -f compose.kitten.yaml up -d --build --wait
+```
+
+Choose **KittenTTS** in Generate and assign one of its preset voices. The first synthesis downloads the weights from Hugging Face; the Kitten-specific volumes retain the downloads after replacing the container. No GPU or cloud synthesis API key is required.
 
 ## Persistence, upgrades and ownership
 

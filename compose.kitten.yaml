@@ -1,0 +1,13 @@
+# Optional local KittenTTS CPU synthesis; independent of the NVIDIA overlay.
+services:
+  tts-story:
+    image: ${TTS_STORY_KITTEN_IMAGE:-tts-story:kitten-local}
+    build:
+      target: kitten
+    volumes:
+      - tts-kitten-cache:/app/engines/kitten_tts/cache
+      - tts-kitten-models:/app/engines/kitten_tts/models
+
+volumes:
+  tts-kitten-cache:
+  tts-kitten-models:

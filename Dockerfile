@@ -45,5 +45,12 @@ RUN python -m pip install --no-cache-dir \
     --index-url https://download.pytorch.org/whl/cu128
 USER tts
 
+# Optional CPU synthesis with one bundled engine runtime (no model weights).
+FROM runtime AS kitten
+RUN python -m venv /app/engines/kitten_tts/.venv \
+    && /app/engines/kitten_tts/.venv/bin/python -m pip install --no-cache-dir \
+      'torch==2.8.0+cpu' --index-url https://download.pytorch.org/whl/cpu \
+    && python scripts/install_engine.py kitten_tts
+
 # Keep CPU as the default target for a plain 'docker build'.
 FROM runtime AS cpu

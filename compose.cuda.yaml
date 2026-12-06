@@ -1,0 +1,13 @@
+# Optional NVIDIA build and one GPU reservation; the base file remains CPU-only.
+services:
+  tts-story:
+    image: ${TTS_STORY_CUDA_IMAGE:-tts-story:cuda-local}
+    build:
+      target: cuda
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

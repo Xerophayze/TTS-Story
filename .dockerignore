@@ -51,6 +51,9 @@ ENV
 **/*.pt
 **/hf-cache
 **/cache
+engines/*/models
+engines/*/.ready
+engines/*/.license_accepted
 engines/index-tts/*
 !engines/index-tts/tts_worker.py
 engines/dots-tts/repo
