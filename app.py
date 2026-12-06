@@ -196,6 +196,7 @@ logging.getLogger('werkzeug').setLevel(logging.WARNING)
 
 # Initialize Flask app
 app = Flask(__name__)
+app.config['TTS_STORY_CONTAINER_MODE'] = False
 app.config['TTS_STORY_LAN_MODE'] = False
 app.config['TTS_STORY_LAN_PASSWORD'] = ''
 app.config['TTS_STORY_LAN_PASSWORD_HASH'] = ''
@@ -214,7 +215,7 @@ def _security_response_headers(response):
 
 
 # Configuration
-CONFIG_FILE = "config.json"
+CONFIG_FILE = os.environ.get("TTS_STORY_CONFIG_FILE", "config.json")
 # Use Flask's static folder so paths stay correct even when the server is launched
 # from a different working directory.
 OUTPUT_DIR = Path(app.static_folder) / "audio"
@@ -1545,22 +1546,29 @@ def _protect_browser_and_network_access():
     """Block cross-origin browser requests and DNS rebinding on local installs."""
     try:
         host = urlsplit('//' + request.host).hostname
-        if not app.config['TTS_STORY_LAN_MODE']:
-            if host not in {'localhost', '127.0.0.1', '::1'}:
+        container_mode = app.config['TTS_STORY_CONTAINER_MODE']
+        local_host = host in {'localhost', '127.0.0.1', '::1'}
+        public_origin = app.config['TTS_STORY_PUBLIC_ORIGIN']
+        if container_mode and not local_host and request.host.lower() != urlsplit(public_origin).netloc.lower():
+            return jsonify({'success': False, 'error': 'Invalid host for container access'}), 403
+        if not container_mode and not app.config['TTS_STORY_LAN_MODE']:
+            if not local_host:
                 return jsonify({'success': False, 'error': 'Invalid host for local access'}), 403
             if request.remote_addr not in {'127.0.0.1', '::1'}:
                 return jsonify({'success': False, 'error': 'Remote access is not enabled'}), 403
             if any(request.headers.get(name) for name in ('Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host', 'X-Real-IP')):
                 return jsonify({'success': False, 'error': 'Forwarded access requires LAN mode'}), 403
         origin = request.headers.get('Origin')
-        expected = app.config['TTS_STORY_PUBLIC_ORIGIN'] or request.host_url.rstrip('/')
+        expected = public_origin if public_origin and not (container_mode and local_host) else request.host_url.rstrip('/')
         if origin and origin.rstrip('/') != expected.rstrip('/'):
             return jsonify({'success': False, 'error': 'Cross-origin requests are not allowed'}), 403
         if request.headers.get('Sec-Fetch-Site', '').lower() == 'cross-site':
             return jsonify({'success': False, 'error': 'Cross-site requests are not allowed'}), 403
         password = app.config['TTS_STORY_LAN_PASSWORD']
         password_hash = app.config['TTS_STORY_LAN_PASSWORD_HASH']
-        if app.config['TTS_STORY_LAN_MODE'] and (password or password_hash):
+        if container_mode and request.endpoint == 'container_health' and _is_direct_loopback_request() and local_host:
+            return None
+        if (container_mode or app.config['TTS_STORY_LAN_MODE']) and (password or password_hash):
             credentials = request.authorization
             valid_password = False
             if credentials and credentials.type.lower() == 'basic' and credentials.username == 'tts':
@@ -10010,6 +10018,12 @@ def settings():
 def lan_access_settings():
     """Configure LAN access locally; changes take effect only on restart."""
     config = load_config()
+    if app.config['TTS_STORY_CONTAINER_MODE']:
+        if request.method == 'POST':
+            return jsonify({'success': False, 'error': 'Network access for Docker is managed through Compose.'}), 403
+        return jsonify({'success': True, 'can_manage': False, 'container_managed': True,
+                        'enabled': False, 'active': False, 'restart_required': False,
+                        'password_configured': bool(app.config['TTS_STORY_LAN_PASSWORD'])})
     can_manage = (_is_local_management_request()
                   and urlsplit('//' + request.host).hostname in {'localhost', '127.0.0.1', '::1'})
     if request.method == 'GET':
@@ -14404,6 +14418,13 @@ def system_status():
     return jsonify({"success": True, "instance_id": SERVER_INSTANCE_ID})
 
 
+@app.route('/healthz', methods=['GET'])
+def container_health():
+    if not app.config['TTS_STORY_CONTAINER_MODE'] or not _is_direct_loopback_request():
+        abort(404)
+    return 'ok\n', 200, {'Cache-Control': 'no-store'}
+
+
 def _exit_for_supervised_restart() -> None:
     """Exit with the code understood by run.bat/run.sh after responding."""
     try:
@@ -14425,14 +14446,18 @@ def _exit_for_supervised_restart() -> None:
         os._exit(SERVER_RESTART_EXIT_CODE)
 
 
-def _is_local_management_request() -> bool:
-    """Return true only for a direct loopback request."""
+def _is_direct_loopback_request() -> bool:
     # A reverse proxy on loopback must not confer local-admin privileges on
     # its remote clients. Treat forwarded requests as remote, without trusting
     # the user-controlled forwarded address for authorization.
     if any(request.headers.get(name) for name in ('Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host', 'X-Real-IP')):
         return False
-    return request.remote_addr in {"127.0.0.1", "::1", None}
+    return request.remote_addr in {"127.0.0.1", "::1"}
+
+
+def _is_local_management_request() -> bool:
+    """Container HTTP requests never inherit local engine-admin privileges."""
+    return not app.config['TTS_STORY_CONTAINER_MODE'] and _is_direct_loopback_request()
 
 
 def _engine_management_request_allowed(config: Optional[Dict[str, Any]] = None) -> bool:
@@ -15070,6 +15095,15 @@ def _configure_network_access(argv=None, environ=None, input_fn=input, saved_con
     argv = sys.argv[1:] if argv is None else argv
     use_local_config = environ is None
     environ = os.environ if environ is None else environ
+    container_mode = environ.get('TTS_STORY_CONTAINER') == '1'
+    app.config['TTS_STORY_CONTAINER_MODE'] = container_mode
+    if container_mode:
+        # Compose publishes the container service to host loopback independently
+        # of the native app's LAN setting. Do not import its consent or credentials.
+        password, public_origin = _network_environment_options(environ)
+        app.config.update(TTS_STORY_LAN_MODE=False, TTS_STORY_LAN_PASSWORD=password,
+                          TTS_STORY_LAN_PASSWORD_HASH='', TTS_STORY_PUBLIC_ORIGIN=public_origin)
+        return '0.0.0.0'
     saved_config = load_config() if saved_config is None and use_local_config else (saved_config or {})
     saved_lan = saved_config.get('lan_access_enabled') is True
     if saved_lan and saved_config.get('lan_access_risk_acknowledged') is not True:
@@ -15089,14 +15123,7 @@ def _configure_network_access(argv=None, environ=None, input_fn=input, saved_con
             acknowledged = False
     if not acknowledged:
         raise SystemExit('LAN access not enabled: risk acknowledgment required.')
-    password = environ.get('TTS_STORY_LAN_PASSWORD', '')
-    if password and len(password) < 12:
-        raise SystemExit('TTS_STORY_LAN_PASSWORD must contain at least 12 characters.')
-    public_origin = environ.get('TTS_STORY_PUBLIC_ORIGIN', '').rstrip('/')
-    if public_origin:
-        parsed = urlsplit(public_origin)
-        if parsed.scheme not in {'http', 'https'} or not parsed.netloc or parsed.path or parsed.query or parsed.fragment or parsed.username:
-            raise SystemExit('TTS_STORY_PUBLIC_ORIGIN must be an HTTP(S) origin without a path.')
+    password, public_origin = _network_environment_options(environ)
     password_hash = '' if password else str(saved_config.get('lan_password_hash') or '')
     if password_hash:
         try:
@@ -15106,6 +15133,18 @@ def _configure_network_access(argv=None, environ=None, input_fn=input, saved_con
     app.config.update(TTS_STORY_LAN_MODE=True, TTS_STORY_LAN_PASSWORD=password, TTS_STORY_LAN_PASSWORD_HASH=password_hash,
                       TTS_STORY_PUBLIC_ORIGIN=public_origin)
     return '0.0.0.0'
+
+
+def _network_environment_options(environ):
+    password = environ.get('TTS_STORY_LAN_PASSWORD', '')
+    if password and len(password) < 12:
+        raise SystemExit('TTS_STORY_LAN_PASSWORD must contain at least 12 characters.')
+    public_origin = environ.get('TTS_STORY_PUBLIC_ORIGIN', '').rstrip('/')
+    if public_origin:
+        parsed = urlsplit(public_origin)
+        if parsed.scheme not in {'http', 'https'} or not parsed.hostname or parsed.path or parsed.query or parsed.fragment or parsed.username is not None:
+            raise SystemExit('TTS_STORY_PUBLIC_ORIGIN must be an HTTP(S) origin without a path.')
+    return password, public_origin
 
 
 if __name__ == '__main__':
@@ -15120,4 +15159,9 @@ if __name__ == '__main__':
     _cleanup_orphaned_regen_folders()
     if os.environ.get("WERKZEUG_RUN_MAIN") != "true" and os.environ.get("TTS_STORY_SKIP_BROWSER") != "1":
         threading.Timer(1.5, lambda: webbrowser.open("http://localhost:5000")).start()
-    app.run(host=bind_host, port=5000, debug=False, use_reloader=False)
+
+    if os.environ.get("TTS_STORY_PRODUCTION") == "1":
+        from waitress import serve
+        serve(app, host=bind_host, port=5000, threads=8)
+    else:
+        app.run(host=bind_host, port=5000, debug=False, use_reloader=False)
