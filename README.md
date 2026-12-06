@@ -4,7 +4,7 @@ Turn a manuscript into a multi-voice audiobook. Cast speakers, direct their deli
 
 [Install TTS-Story](#installation) · [Generate your first audio](docs/help/start-here/quick-start.md) · [Compare engines](docs/help/engines/overview.md)
 
-**Docker deployment:** [Docker guide](docs/docker.md) (Linux x86-64, cloud/remote providers; local engines not yet covered).
+**Optional Docker install:** [Docker guide](docs/docker.md) (Linux x86-64, cloud/self-hosted providers). It uses separate data volumes and does not change the standard installers.
 
 TTS-Story is a web-based, multi-voice text-to-speech application for creating narrated stories and audiobooks. It supports local CPU and GPU models, hosted speech providers, speaker tagging, voice cloning, optional LLM-assisted text preparation, chapter collections, chunk-level repair, and MP3/M4B export workflows.
 

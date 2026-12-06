@@ -8,6 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     XDG_CACHE_HOME=/home/tts/.cache \
     HF_HOME=/home/tts/.cache/huggingface \
     TTS_STORY_SKIP_BROWSER=1 \
+    TTS_STORY_CONTAINER=1 \
     TTS_STORY_PRODUCTION=1 \
     TTS_STORY_CONFIG_FILE=/app/data/config.json
 
@@ -29,8 +30,8 @@ RUN mkdir -p data static/audio static/samples models /home/tts/.cache \
 
 USER tts
 EXPOSE 5000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/', timeout=4)" || exit 1
+HEALTHCHECK --interval=15s --timeout=5s --start-period=90s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/healthz', timeout=4).close()" || exit 1
 
 CMD ["python", "app.py"]
 

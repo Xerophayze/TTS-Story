@@ -3,24 +3,26 @@
 # in front of the application if remote access is required.
 services:
   tts-story:
+    platform: linux/amd64
     # CPU / cloud / remote (default):
-    image: ${TTS_STORY_IMAGE:-ghcr.io/xerophayze/tts-story:latest}
+    image: ${TTS_STORY_IMAGE:-tts-story:local}
+    build:
+      context: .
+      target: cpu
     # Pin a CPU release:
     # image: ghcr.io/xerophayze/tts-story:0.2.0
     # NVIDIA CUDA (also uncomment the GPU reservation below):
     # image: ghcr.io/xerophayze/tts-story:latest-cuda
     # image: ghcr.io/xerophayze/tts-story:0.2.0-cuda
-    # For a local build instead of GHCR:
-    # build:
-    #   context: .
-    #   target: cpu  # or cuda
-    # image: tts-story:local
     restart: unless-stopped
     init: true
     ports:
-      - "127.0.0.1:${TTS_STORY_PORT:-5000}:5000"
+      - "127.0.0.1:${TTS_STORY_PORT:-5001}:5000"
     environment:
       TZ: ${TZ:-UTC}
+      TTS_STORY_CONTAINER: "1"
+      TTS_STORY_PUBLIC_ORIGIN: ${TTS_STORY_PUBLIC_ORIGIN:-}
+      TTS_STORY_LAN_PASSWORD: ${TTS_STORY_LAN_PASSWORD:-}
       TTS_STORY_SKIP_BROWSER: "1"
       TTS_STORY_PRODUCTION: "1"
       TTS_STORY_CONFIG_FILE: /app/data/config.json

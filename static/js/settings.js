@@ -1377,7 +1377,7 @@ async function loadLanAccessSettings() {
         if (enabled) enabled.checked = Boolean(data.enabled);
         const fields = document.getElementById('lan-access-controls');
         if (fields) fields.disabled = !data.can_manage;
-        if (status) status.textContent = data.can_manage
+        if (status) status.textContent = data.container_managed ? 'Network access for this Docker install is managed through Compose.' : data.can_manage
             ? `${data.active ? 'Network access is active.' : 'Network access is off.'} ${data.password_configured ? 'A network password is saved.' : 'No network password is saved.'}${data.restart_required ? ' Restart the backend to apply changes.' : ''}`
             : 'To change network access, open TTS-Story on the computer running it.';
     } catch (error) {

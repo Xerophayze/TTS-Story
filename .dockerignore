@@ -4,6 +4,8 @@
 .vscode
 .idea
 .codex
+.codex-attachments
+.codex-remote-attachments
 .env
 .env.*
 !.env.example
@@ -11,6 +13,11 @@
 **/.env.*
 config.json
 config.json.*
+config*.json.bak*
+config*.json.backup*
+config*.json.old*
+config*.json.orig*
+config*.json.syncbak*
 **/*.pem
 **/*.key
 **/*.p12
