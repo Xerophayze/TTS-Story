@@ -2830,15 +2830,13 @@
     </div>
 
     <div class="modal-overlay hidden" id="engine-first-run-overlay">
-        <div class="modal hidden engine-first-run-modal" id="engine-first-run-modal" role="dialog" aria-modal="true" aria-labelledby="engine-first-run-title">
+        <div class="modal hidden engine-first-run-modal" id="engine-first-run-modal" role="dialog" aria-modal="true" aria-labelledby="engine-first-run-title" aria-describedby="engine-first-run-message">
             <div class="modal-header">
-                <h3 id="engine-first-run-title">Preparing this TTS engine</h3>
+                <h3 id="engine-first-run-title">Preparing the model</h3>
                 <button type="button" class="modal-close" id="engine-first-run-close" aria-label="Close">&times;</button>
             </div>
             <div class="modal-body">
-                <p><strong>Your audio job has been submitted successfully.</strong></p>
-                <p id="engine-first-run-message">This engine may need to download additional model files and prepare its runtime before generating its first audio.</p>
-                <p class="help-text">The first run can take several minutes and may appear quiet while files download or models load. Keep TTS-Story running and monitor the Job Queue. Later generations with this engine should start much faster.</p>
+                <p id="engine-first-run-message">On first use, TTS-Story may download and prepare supporting files for this model. Audio synthesis will continue automatically when setup is complete.</p>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-primary" id="engine-first-run-ok">Got it</button>
@@ -3313,7 +3311,7 @@
 
     <script src="/static/js/help.js?v=4"></script>
     <script src="/static/js/localai-models.js?v=1"></script>
-    <script src="/static/js/main.js?v=102"></script>
+    <script src="/static/js/main.js?v=103"></script>
     <script src="/static/js/breeze-api.js?v=5"></script>
     <script src="/static/js/gemini-tts.js?v=13"></script>
     <script src="/static/js/queue.js?v=9"></script>

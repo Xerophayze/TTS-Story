@@ -11,6 +11,8 @@ from pydub import AudioSegment
 import soundfile as sf
 import numpy as np
 
+from .system_tools import find_system_tool
+
 
 def _win_long_path(path) -> str:
     """Return a Windows extended-length path string (\\\\?\\...) for paths that
@@ -29,7 +31,14 @@ def _win_long_path(path) -> str:
 
 # Configure pydub to find ffmpeg - prioritize local tools folder
 def _find_ffmpeg():
-    """Find ffmpeg executable, checking local tools folder first."""
+    """Prefer native tools on POSIX and bundled tools on Windows."""
+    if sys.platform != "win32":
+        executable = find_system_tool("ffmpeg")
+        if executable:
+            return str(executable)
+        env_ffmpeg = Path(sys.prefix) / "bin" / "ffmpeg"
+        return str(env_ffmpeg) if env_ffmpeg.is_file() and os.access(env_ffmpeg, os.X_OK) else None
+
     # Priority paths to check BEFORE system PATH
     priority_paths = []
 
@@ -59,7 +68,6 @@ def _find_ffmpeg():
     # Standard conda/venv paths
     priority_paths.extend([
         Path(sys.prefix) / "Library" / "bin" / "ffmpeg.exe",  # conda env on Windows
-        Path(sys.prefix) / "bin" / "ffmpeg",  # conda env on Linux/Mac
         Path.home() / "pinokio" / "bin" / "miniconda" / "Library" / "bin" / "ffmpeg.exe",
     ])
     

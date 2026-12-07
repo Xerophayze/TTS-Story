@@ -15,7 +15,7 @@ on:
       - 'engines/**'
       - 'static/**'
       - 'templates/**'
-      - scripts/docker_smoke.py
+      - 'scripts/**'
       - .github/workflows/docker.yml
   pull_request:
     paths:
@@ -30,7 +30,7 @@ on:
       - 'engines/**'
       - 'static/**'
       - 'templates/**'
-      - scripts/docker_smoke.py
+      - 'scripts/**'
       - .github/workflows/docker.yml
   workflow_dispatch:
     inputs:

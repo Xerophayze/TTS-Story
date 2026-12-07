@@ -13,6 +13,8 @@ docker compose ps
 
 Open <http://127.0.0.1:5001>. Set `TTS_STORY_PORT` in your environment or a local `.env` file if you need another host port. Configure a provider under **Settings → Engine Settings**. From the container, `localhost` refers to the container itself, not a provider on the host. On Docker Desktop, use `host.docker.internal` for a provider on the host if the provider listens on an address reachable from Docker. For another container on the same trusted network, use its service name.
 
+The images install Linux FFmpeg from the base Debian distribution at build time. No separate FFmpeg download is needed, and Windows executables from a native installation are excluded from Docker builds.
+
 ## Published images
 
 The GitHub Actions workflow can publish a CPU image to GHCR from a version tag. Until a container tag is published, use the local build above. To use a published image, set `TTS_STORY_IMAGE=ghcr.io/xerophayze/tts-story:<published-tag>` in `.env`, then run:
@@ -24,7 +26,7 @@ docker compose up -d --no-build --wait
 
 ## Experimental NVIDIA build
 
-The optional CUDA overlay provides CUDA-enabled PyTorch and requests one NVIDIA GPU. It requires a working NVIDIA-enabled Docker runtime on the host. This image does not bundle model weights or isolated local engines; CUDA availability alone does not establish compatibility with a particular TTS engine.
+The optional CUDA overlay provides CUDA-enabled PyTorch, includes the C compiler and headers needed by Triton, and requests one NVIDIA GPU. It requires a working NVIDIA-enabled Docker runtime on the host. This image does not bundle model weights or isolated local engines; CUDA availability alone does not establish compatibility with a particular TTS engine.
 
 ```sh
 docker compose -f compose.yaml -f compose.cuda.yaml up -d --build --wait
@@ -32,6 +34,16 @@ docker compose -f compose.yaml -f compose.cuda.yaml exec tts-story python -c 'im
 ```
 
 Use the same pair of Compose files when managing that deployment. The overlay keeps the base port mapping and volumes. Run it as a separate Compose project with another host port if you also want to keep the CPU container running.
+
+## Install local engines from Settings
+
+In the standard loopback-only Compose deployment, open the application on the Docker host and use **Settings → Engine Settings → Install engine**. No remote-admin token or separate shell installer is needed. The installer runs as the app's unprivileged container user, in the selected engine's own environment. GPU-capable engines such as OmniVoice require the NVIDIA overlay for local CUDA inference. The first synthesis may download the model.
+
+The UI offers a restart when an engine needs one. Engine runtimes installed by this setup stay in their own named volume when the container is rebuilt or replaced. Older, manually installed runtimes that lived only in a container are not migrated into that new volume. To update an existing deployment, rebuild it with the same Compose project name and files you originally used, then refresh the browser.
+
+The first generation with a model-backed engine shows a notice if supporting files may still need to download. Keep the job running; synthesis continues after setup. Pocket voice cloning requires a Hugging Face read token with access to the gated model, verified in Pocket's Settings. Preset voices do not require that token.
+
+Verified in Docker Desktop's Linux container on an NVIDIA RTX 5080: Kokoro, Chatterbox, VoxCPM 1.5, Qwen3 Custom Voice and Voice Clone, OmniVoice, IndexTTS 2 and 2.5, Dot.TTS, Audio8 TTS, and standard Breeze TTS 2 on CUDA; Pocket presets and cloning and KittenTTS on CPU. The installable Edge client was verified against its hosted service. Experimental Breeze Q8 needs Vulkan tooling and a visible Vulkan GPU; the CUDA overlay does not provide those prerequisites.
 
 ## Experimental local KittenTTS (CPU)
 
@@ -45,7 +57,7 @@ Choose **KittenTTS** in Generate and assign one of its preset voices. The first 
 
 ## Persistence, upgrades and ownership
 
-Compose defines five named volumes:
+The base Compose file defines six named volumes:
 
 | Volume | Container path | Purpose |
 | --- | --- | --- |
@@ -54,6 +66,7 @@ Compose defines five named volumes:
 | `tts-samples` | `/app/static/samples` | Voice sample files |
 | `tts-models` | `/app/models` | Application-managed models, where supported |
 | `tts-cache` | `/home/tts/.cache` | Hugging Face / XDG model caches |
+| `tts-engines` | `/app/engines` | Installed engine environments and engine-specific caches |
 
 The container uses UID/GID **1000:1000**. Docker named volumes are
 recommended. For host bind mounts, create directories owned by that UID/GID
@@ -65,6 +78,7 @@ Before an upgrade, stop the service and back up the named volumes, especially `t
 
 ## Security and operations
 - The default host port binds to `127.0.0.1`. Keep the service on a trusted Docker network. For remote use, put an authenticated HTTPS reverse proxy in front, restrict ingress, keep the public `Host` header, and set `TTS_STORY_PUBLIC_ORIGIN` to the exact HTTPS origin. Do not publish the app directly on a public interface. [`SECURITY.md`](../SECURITY.md) explains the native defaults and security considerations.
+- The default Compose file permits browser engine installation and app restart only from the host's loopback URL through its private Docker bridge. Setting a public origin disables this local permission; remote engine administration still requires the existing administrator token. Set `TTS_STORY_CONTAINER_LOCAL_ENGINE_ADMIN=0` if you customize networking or want to disable local browser installs.
 - `TTS_STORY_LAN_PASSWORD` is optional browser authentication with username `tts`. Use HTTPS for remote connections and do not reuse provider keys as passwords. The native LAN toggle does not control Compose networking.
 - The internal `/healthz` check detects HTTP startup, **not** model readiness or provider availability.
 - The service uses a production WSGI server with a single process and eight

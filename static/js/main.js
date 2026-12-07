@@ -7298,19 +7298,10 @@ function closeEngineFirstRunNotice() {
     document.getElementById('engine-first-run-modal')?.classList.add('hidden');
 }
 
-function showEngineFirstRunNotice(engineName) {
+function showEngineFirstRunNotice() {
     const overlay = document.getElementById('engine-first-run-overlay');
     const modal = document.getElementById('engine-first-run-modal');
     if (!overlay || !modal) return;
-    const engineSelect = document.getElementById('job-tts-engine');
-    const selectedOption = Array.from(engineSelect?.options || []).find(option =>
-        option.value === engineName
-    );
-    const displayName = selectedOption?.textContent?.trim() || engineName || 'This TTS engine';
-    const message = document.getElementById('engine-first-run-message');
-    if (message) {
-        message.textContent = `${displayName} may need to download additional model files and prepare its runtime before generating its first audio.`;
-    }
     overlay.classList.remove('hidden');
     modal.classList.remove('hidden');
     document.getElementById('engine-first-run-ok')?.focus();
@@ -7459,7 +7450,7 @@ async function submitGenerateAudioJob() {
             }
 
             if (data.first_run_notice) {
-                showEngineFirstRunNotice(data.engine || selectedEngine);
+                showEngineFirstRunNotice();
             }
             
             // Update queue indicator

@@ -4,12 +4,13 @@ Turn a manuscript into a multi-voice audiobook. Cast speakers, direct their deli
 
 [Install TTS-Story](#installation) · [Generate your first audio](docs/help/start-here/quick-start.md) · [Compare engines](docs/help/engines/overview.md)
 
-**Optional Docker install:** [Docker guide](docs/docker.md) for Linux x86-64 containers. Use cloud or self-hosted providers with the base image, or opt in to local KittenTTS or an experimental NVIDIA runtime. Docker uses separate data volumes and does not change the standard installers.
+**Optional Docker install:** Use the [Docker guide](docs/docker.md) to run TTS-Story in a separate Linux x86-64 container with its own data volumes. Install engines from Settings and use the NVIDIA overlay for CUDA.
 
 TTS-Story is a web-based, multi-voice text-to-speech application for creating narrated stories and audiobooks. It supports local CPU and GPU models, hosted speech providers, speaker tagging, voice cloning, optional LLM-assisted text preparation, chapter collections, chunk-level repair, and MP3/M4B export workflows.
 
 ## Recent updates
 
+- **[Docker engine setup](docs/docker.md#install-local-engines-from-settings):** Install engines from the local Docker UI, keep runtimes across container upgrades, and see a notice before first-use model downloads. CPU and NVIDIA CUDA synthesis were verified. Thanks to [shopsD](https://github.com/shopsD) for the original [Docker contribution](https://github.com/Xerophayze/TTS-Story/pull/46).
 - **Library security fix:** Library requests now validate job and file paths. Thanks to **Kayra ([@kayrastos](https://github.com/kayrastos)) / VELNAR** for reporting the issue privately and reviewing the fix. **Update and restart TTS-Story.** The app now listens on the local computer by default; enable LAN access under **Settings → Network & remote admin** only if you need it. See [network setup and private reporting](SECURITY.md).
 - **[Faster Audio Library](docs/help/library/audio-library.md):** Existing productions are indexed on first use, so later starts can show the saved listing while changes are checked in the background.
 - **[Claude text prep](docs/help/llm/cloud-providers.md):** Direct Anthropic support for manuscript prep and speaker profiles, with model discovery and fallback profiles. Based on work by [ToxicToucan](https://github.com/ToxicToucan).

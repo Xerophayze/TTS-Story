@@ -23,6 +23,8 @@ config*.json.syncbak*
 **/*.p12
 **/*.pfx
 data
+# Linux tools are installed by the image; never ship host binaries.
+tools/
 static/audio
 static/samples
 models
@@ -43,6 +45,8 @@ ENV
 .setup_state.json
 .first_run_pending
 .sync_state.json
+sync_to_repo.py
+sync-to-git.bat
 **/*.safetensors
 **/*.ckpt
 **/*.gguf
@@ -51,15 +55,15 @@ ENV
 **/*.pt
 **/hf-cache
 **/cache
-engines/*/models
-engines/*/.ready
-engines/*/.license_accepted
-engines/index-tts/*
+engines/**
+!engines/breeze_voice_design_worker.py
+!engines/isolated_engine_worker.py
+!engines/qwen3_voice_design_worker.py
+!engines/transcription_worker.py
+!engines/chatterbox/chatterbox_worker.py
+!engines/dots-tts/dots_tts_worker.py
 !engines/index-tts/tts_worker.py
-engines/dots-tts/repo
-engines/dots-tts/models
-engines/breeze_tts_2/runtime
-engines/breeze_tts_2/cpp-runtime
-engines/breeze_tts_2/q8
+!engines/omnivoice/omnivoice_worker.py
+!engines/omnivoice/requirements.txt
 dist
 build

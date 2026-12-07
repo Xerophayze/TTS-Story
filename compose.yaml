@@ -16,6 +16,9 @@ services:
     environment:
       TZ: ${TZ:-UTC}
       TTS_STORY_CONTAINER: "1"
+      # For the private bridge and loopback-only publisher in this file.
+      TTS_STORY_CONTAINER_LOCAL_ENGINE_ADMIN: ${TTS_STORY_CONTAINER_LOCAL_ENGINE_ADMIN:-1}
+      TTS_STORY_RESTARTABLE: "1"
       TTS_STORY_PUBLIC_ORIGIN: ${TTS_STORY_PUBLIC_ORIGIN:-}
       TTS_STORY_LAN_PASSWORD: ${TTS_STORY_LAN_PASSWORD:-}
       TTS_STORY_SKIP_BROWSER: "1"
@@ -29,6 +32,7 @@ services:
       - tts-samples:/app/static/samples
       - tts-models:/app/models
       - tts-cache:/home/tts/.cache
+      - tts-engines:/app/engines
 
 volumes:
   tts-data:
@@ -36,3 +40,4 @@ volumes:
   tts-samples:
   tts-models:
   tts-cache:
+  tts-engines:

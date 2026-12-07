@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import json
 
-from sync_to_repo import CONFIG_SECRET_KEYS, scrub_config
+import pytest
+
+# The maintainer's standalone sync helper is intentionally git-ignored.
+sync_to_repo = pytest.importorskip("sync_to_repo")
+CONFIG_SECRET_KEYS = sync_to_repo.CONFIG_SECRET_KEYS
+scrub_config = sync_to_repo.scrub_config
 
 
 def test_scrub_config_removes_every_supported_cloud_credential(tmp_path):

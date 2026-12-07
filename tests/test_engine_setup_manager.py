@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 import app as app_module
 from scripts import install_engine as engine_manager
 from src.engines.omnivoice_clone_engine import _check_omnivoice_available
@@ -58,7 +60,7 @@ def test_missing_transcription_returns_install_guidance(tmp_path, monkeypatch):
 
 def test_transcription_repair_and_removal_wait_for_active_request(monkeypatch):
     from types import SimpleNamespace
-    monkeypatch.setattr(app_module, "_engine_management_request_allowed", lambda: True)
+    monkeypatch.setattr(app_module, "_engine_management_request_allowed", lambda **kwargs: True)
     monkeypatch.setattr(app_module, "voice_transcript_generator", SimpleNamespace(is_running=True))
     for operation in ("install", "uninstall"):
         response = app_module.app.test_client().post(f"/api/engines/{operation}", json={"engine": "voice_transcription"})
@@ -102,6 +104,38 @@ def test_chatterbox_uses_an_isolated_runtime():
     assert "transformers==4.57.3" not in requirements
     assert "CHATTERBOX_READY_MARKER" in adapter
     assert (ROOT / "engines" / "chatterbox" / "chatterbox_worker.py").is_file()
+
+
+def test_chatterbox_docker_blackwell_keeps_supported_cuda_stack(tmp_path, monkeypatch):
+    engine_dir = tmp_path / "engines" / "chatterbox"
+    engine_dir.mkdir(parents=True)
+    worker = engine_dir / "chatterbox_worker.py"
+    worker.touch()
+    ready = engine_dir / ".chatterbox_ready"
+    ready.touch()
+    python = engine_dir / ".venv" / "bin" / "python"
+    commands = []
+
+    def record_command(command):
+        assert not ready.exists()
+        commands.append(command)
+
+    monkeypatch.setattr(engine_manager, "ROOT", tmp_path)
+    monkeypatch.setattr(engine_manager, "IN_CONTAINER", True)
+    monkeypatch.setattr(engine_manager, "is_blackwell", lambda: True)
+    monkeypatch.setattr(engine_manager, "ensure_venv", lambda _: python)
+    monkeypatch.setattr(engine_manager, "run", record_command)
+    monkeypatch.setattr(engine_manager, "install_torch", lambda _: pytest.fail("unexpected legacy Torch path"))
+
+    engine_manager.install_chatterbox()
+
+    assert ready.is_file()
+    assert commands[0][1:5] == ["-m", "uv", "pip", "install"]
+    assert commands[0][commands[0].index("--torch-backend") + 1] == "cu128"
+    overrides = Path(commands[0][commands[0].index("--overrides") + 1])
+    assert "torch==2.8.0+cu128" in overrides.read_text(encoding="utf-8")
+    assert "device='cuda'" in commands[1][-1]
+    assert commands[2] == [str(python), str(worker), "--check-env"]
 
 
 def test_setup_scripts_use_core_only_install_and_first_run_marker():
@@ -214,6 +248,19 @@ def test_engine_first_run_notice_is_once_per_engine_and_resets_after_install(tmp
     assert app_module._consume_engine_first_run_notice("pocket_tts_preset") is True
 
 
+def test_engine_first_run_notice_only_covers_model_downloading_engines(tmp_path, monkeypatch):
+    state_file = tmp_path / "engine-first-run.json"
+    monkeypatch.setattr(app_module, "ENGINE_FIRST_RUN_NOTICE_FILE", state_file)
+    cloud_or_remote = app_module.CLOUD_TTS_ENGINES | {"breeze_api", "localai_tts"}
+    for engine in cloud_or_remote:
+        assert app_module._consume_engine_first_run_notice(engine) is False, engine
+    assert not state_file.exists()
+
+    for engine in set(app_module.AVAILABLE_ENGINES) - cloud_or_remote:
+        assert app_module._consume_engine_first_run_notice(engine) is True, engine
+        assert app_module._consume_engine_first_run_notice(engine) is False, engine
+
+
 def test_onboarding_marker_is_dismissed(tmp_path, monkeypatch):
     marker = tmp_path / ".first_run_pending"
     marker.touch()
@@ -306,8 +353,9 @@ def test_frontend_has_engine_manager_and_first_run_welcome():
     assert "X-TTS-Story-Admin-Token" in javascript
     assert "instance_id !== previousInstance" in javascript
     main_javascript = (ROOT / "static" / "js" / "main.js").read_text(encoding="utf-8")
-    assert "function showEngineFirstRunNotice(engineName)" in main_javascript
+    assert "function showEngineFirstRunNotice()" in main_javascript
     assert "if (data.first_run_notice)" in main_javascript
+    assert "Audio synthesis will continue automatically when setup is complete." in template
 
 
 def test_engine_management_jobs_are_discoverable_after_refresh(monkeypatch):
@@ -354,7 +402,7 @@ def test_backend_restart_endpoint_requires_local_supervised_launch(monkeypatch):
     monkeypatch.delenv("TTS_STORY_RESTARTABLE", raising=False)
     local = client.post("/api/system/restart")
     assert local.status_code == 409
-    assert "run.bat or run.sh" in local.get_json()["error"]
+    assert "run.bat/run.sh" in local.get_json()["error"]
 
     status = client.get("/api/system/status")
     assert status.status_code == 200
@@ -404,3 +452,30 @@ def test_pocket_tts_exposes_gated_model_authentication_controls(monkeypatch):
         json={"token": ""},
     )
     assert response.status_code == 400
+
+
+@pytest.mark.parametrize(("upstream_status", "file_metadata", "expected"), [
+    (200, True, 200), (302, True, 200), (302, False, 502),
+    (401, False, 403), (403, False, 403), (503, False, 502),
+])
+def test_pocket_access_checks_gated_file_without_downloading(monkeypatch, upstream_status, file_metadata, expected):
+    import requests
+
+    def head(url, *, headers, allow_redirects, timeout):
+        assert url == "https://huggingface.co/kyutai/pocket-tts/resolve/main/tts_b6369a24.safetensors"
+        assert headers == {"Authorization": "Bearer test-credential"}
+        assert not allow_redirects
+        assert timeout == 15
+        response = requests.Response()
+        response.status_code = upstream_status
+        if file_metadata:
+            response.headers.update({"X-Repo-Commit": "test-commit", "X-Linked-Etag": "test-etag"})
+        return response
+
+    monkeypatch.setattr(requests, "head", head)
+    response = app_module.app.test_client().post(
+        "/api/pocket-tts/huggingface-access", json={"token": "test-credential"}
+    )
+    assert response.status_code == expected
+    assert response.get_json()["success"] == (expected == 200)
+    assert "test-credential" not in response.get_data(as_text=True)

@@ -1,0 +1,4 @@
+# Blackwell CUDA 12.8 wheels; replaces Chatterbox's upstream Torch 2.6 pins.
+torch==2.8.0+cu128
+torchaudio==2.8.0+cu128
+torchvision==0.23.0+cu128

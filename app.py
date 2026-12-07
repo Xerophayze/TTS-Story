@@ -58,6 +58,7 @@ from src.custom_voice_store import (
     save_custom_voice,
 )
 from src.document_extractor import extract_text_from_file, get_supported_formats
+from src.docker_runtime import ipv4_default_gateway
 from src.help_center import create_help_blueprint
 from src.library_metadata import (
     can_reuse_active_review_job,
@@ -197,6 +198,7 @@ logging.getLogger('werkzeug').setLevel(logging.WARNING)
 # Initialize Flask app
 app = Flask(__name__)
 app.config['TTS_STORY_CONTAINER_MODE'] = False
+app.config['TTS_STORY_CONTAINER_ADMIN_GATEWAY'] = None
 app.config['TTS_STORY_LAN_MODE'] = False
 app.config['TTS_STORY_LAN_PASSWORD'] = ''
 app.config['TTS_STORY_LAN_PASSWORD_HASH'] = ''
@@ -246,7 +248,8 @@ ENGINE_INSTALL_JOBS: Dict[str, Dict[str, Any]] = {}
 SERVER_INSTANCE_ID = uuid.uuid4().hex
 SERVER_RESTART_EXIT_CODE = 75
 
-ENGINE_INSTALL_GENERATION_IDS = {
+# Local engines that may fetch model assets on first use, grouped by installer.
+MODEL_DOWNLOAD_ENGINE_IDS_BY_INSTALL = {
     "kokoro": {"kokoro"},
     "chatterbox_turbo_local": {"chatterbox_turbo_local"},
     "voxcpm_local": {"voxcpm_local"},
@@ -256,10 +259,10 @@ ENGINE_INSTALL_GENERATION_IDS = {
     "kitten_tts": {"kitten_tts"},
     "index_tts": {"index_tts"},
     "dots_tts": {"dots_tts"},
-    "edge_tts": {"edge_tts"},
     "audio8_tts": {"audio8_tts"},
     "breeze_tts_2": {"breeze_tts_2"},
 }
+MODEL_DOWNLOAD_ENGINE_IDS = frozenset().union(*MODEL_DOWNLOAD_ENGINE_IDS_BY_INSTALL.values())
 PROJECTS_LOCK = threading.RLock()
 JOB_METADATA_FILENAME = "metadata.json"
 DEFAULT_GEMINI_MODEL = "gemini-1.5-flash"
@@ -7228,6 +7231,8 @@ def get_pocket_tts_voices():
 @app.route('/api/pocket-tts/huggingface-access', methods=['POST'])
 def verify_pocket_tts_huggingface_access():
     """Verify that a Hugging Face token can read Pocket TTS gated weights."""
+    import requests as http
+
     payload = request.get_json(silent=True) or {}
     token = str(payload.get("token") or load_config().get("huggingface_token") or "").strip()
     if not token:
@@ -7235,28 +7240,37 @@ def verify_pocket_tts_huggingface_access():
             "success": False,
             "error": "Enter a Hugging Face access token first.",
         }), 400
+    # The verifier runs in the core app, not in Pocket's isolated environment.
+    # Check the file metadata only, and never forward credentials to a CDN.
     try:
-        from huggingface_hub import get_hf_file_metadata, hf_hub_url
-        from huggingface_hub.errors import HfHubHTTPError
+        result = http.head(
+            "https://huggingface.co/kyutai/pocket-tts/resolve/main/tts_b6369a24.safetensors",
+            headers={"Authorization": f"Bearer {token}"},
+            allow_redirects=False,
+            timeout=15,
+        )
+    except http.RequestException as exc:
+        logger.warning("Pocket TTS Hugging Face access check failed (%s)", type(exc).__name__)
+        return jsonify({"success": False, "error": "Could not reach Hugging Face to verify Pocket TTS access."}), 502
 
-        model_url = hf_hub_url("kyutai/pocket-tts", "tts_b6369a24.safetensors")
-        get_hf_file_metadata(model_url, token=token, timeout=15)
+    if result.status_code in {401, 403}:
         return jsonify({
-            "success": True,
-            "message": "Access confirmed. Pocket TTS voice-cloning weights are available to this token.",
-        })
-    except HfHubHTTPError as exc:
-        status_code = getattr(getattr(exc, "response", None), "status_code", None)
-        if status_code in {401, 403}:
-            message = (
+            "success": False,
+            "error": (
                 "Access was denied. Sign in to Hugging Face, accept the Pocket TTS model conditions, "
                 "then create a read or fine-grained token for kyutai/pocket-tts."
-            )
-            return jsonify({"success": False, "error": message}), 403
-        return jsonify({"success": False, "error": f"Hugging Face access check failed: {exc}"}), 502
-    except Exception as exc:
-        logger.warning("Pocket TTS Hugging Face access check failed: %s", exc)
-        return jsonify({"success": False, "error": f"Hugging Face access check failed: {exc}"}), 502
+            ),
+        }), 403
+    if (
+        result.status_code not in {200, 302, 307}
+        or not result.headers.get("X-Repo-Commit")
+        or not (result.headers.get("X-Linked-Etag") or result.headers.get("ETag"))
+    ):
+        return jsonify({"success": False, "error": "Hugging Face did not return Pocket TTS model file metadata."}), 502
+    return jsonify({
+        "success": True,
+        "message": "Access confirmed. Pocket TTS voice-cloning weights are available to this token.",
+    })
 
 
 @app.route('/api/azure-speech/voices', methods=['GET', 'POST'])
@@ -14196,9 +14210,9 @@ def _load_engine_first_run_notice_state() -> set[str]:
 
 
 def _consume_engine_first_run_notice(engine_name: str) -> bool:
-    """Return True once per engine installation/first use, then persist it."""
+    """Show the first-use notice only for engines with local model assets."""
     normalized = _normalize_engine_name(engine_name)
-    if not normalized:
+    if normalized not in MODEL_DOWNLOAD_ENGINE_IDS:
         return False
     with ENGINE_FIRST_RUN_NOTICE_LOCK:
         seen = _load_engine_first_run_notice_state()
@@ -14216,7 +14230,9 @@ def _consume_engine_first_run_notice(engine_name: str) -> bool:
 
 def _reset_engine_first_run_notice(install_target: str) -> None:
     """Make the notice eligible again after a local engine is reinstalled."""
-    generation_ids = ENGINE_INSTALL_GENERATION_IDS.get(install_target, {install_target})
+    generation_ids = MODEL_DOWNLOAD_ENGINE_IDS_BY_INSTALL.get(install_target)
+    if not generation_ids:
+        return
     with ENGINE_FIRST_RUN_NOTICE_LOCK:
         seen = _load_engine_first_run_notice_state()
         updated = seen.difference(generation_ids)
@@ -14460,9 +14476,25 @@ def _is_local_management_request() -> bool:
     return not app.config['TTS_STORY_CONTAINER_MODE'] and _is_direct_loopback_request()
 
 
-def _engine_management_request_allowed(config: Optional[Dict[str, Any]] = None) -> bool:
+def _is_container_engine_browser_request() -> bool:
+    """Allow same-origin management through the trusted local Compose bridge."""
+    gateway = app.config['TTS_STORY_CONTAINER_ADMIN_GATEWAY']
+    if not app.config['TTS_STORY_CONTAINER_MODE'] or not gateway or app.config['TTS_STORY_PUBLIC_ORIGIN']:
+        return False
+    if request.remote_addr != gateway or not request.is_json:
+        return False
+    if any(request.headers.get(name) for name in ('Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host', 'X-Real-IP')):
+        return False
+    return (
+        urlsplit('//' + request.host).hostname in {'localhost', '127.0.0.1', '::1'}
+        and request.headers.get('Origin') == request.host_url.rstrip('/')
+        and request.headers.get('Sec-Fetch-Site', 'same-origin') == 'same-origin'
+    )
+
+
+def _engine_management_request_allowed(config: Optional[Dict[str, Any]] = None, *, allow_container_browser=False) -> bool:
     """Authorize destructive engine management locally or with the saved remote token."""
-    if _is_local_management_request():
+    if _is_local_management_request() or (allow_container_browser and _is_container_engine_browser_request()):
         return True
     config = config or load_config()
     if not bool(config.get("remote_engine_management_enabled", False)):
@@ -14484,12 +14516,12 @@ def _engine_management_denied(action: str):
 
 @app.route('/api/system/restart', methods=['POST'])
 def restart_system():
-    if not _engine_management_request_allowed():
+    if not _engine_management_request_allowed(allow_container_browser=True):
         return _engine_management_denied("Backend restart")
     if os.environ.get("TTS_STORY_RESTARTABLE") != "1":
         return jsonify({
             "success": False,
-            "error": "Automatic restart is available when TTS-Story is launched with run.bat or run.sh.",
+            "error": "Automatic restart requires the standard Docker Compose setup or the native run.bat/run.sh launcher.",
         }), 409
     active_engine_job = next((
         job for job in ENGINE_INSTALL_JOBS.values() if job.get("status") == "running"
@@ -14510,7 +14542,7 @@ def restart_system():
 
 @app.route('/api/engines/install', methods=['POST'])
 def install_optional_engine():
-    if not _engine_management_request_allowed():
+    if not _engine_management_request_allowed(allow_container_browser=True):
         return _engine_management_denied("Engine installation")
     payload = request.get_json(silent=True) or {}
     engine = str(payload.get("engine") or "").strip().lower()
@@ -15097,10 +15129,13 @@ def _configure_network_access(argv=None, environ=None, input_fn=input, saved_con
     environ = os.environ if environ is None else environ
     container_mode = environ.get('TTS_STORY_CONTAINER') == '1'
     app.config['TTS_STORY_CONTAINER_MODE'] = container_mode
+    app.config['TTS_STORY_CONTAINER_ADMIN_GATEWAY'] = None
     if container_mode:
         # Compose publishes the container service to host loopback independently
         # of the native app's LAN setting. Do not import its consent or credentials.
         password, public_origin = _network_environment_options(environ)
+        if not public_origin and environ.get('TTS_STORY_CONTAINER_LOCAL_ENGINE_ADMIN') == '1':
+            app.config['TTS_STORY_CONTAINER_ADMIN_GATEWAY'] = ipv4_default_gateway()
         app.config.update(TTS_STORY_LAN_MODE=False, TTS_STORY_LAN_PASSWORD=password,
                           TTS_STORY_LAN_PASSWORD_HASH='', TTS_STORY_PUBLIC_ORIGIN=public_origin)
         return '0.0.0.0'
