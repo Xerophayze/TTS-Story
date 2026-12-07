@@ -3787,9 +3787,10 @@ async function populateLibraryVoiceSelects(engine) {
             // Kokoro and others use /api/voices - returns nested structure by language
             const response = await fetch('/api/voices');
             const data = await response.json();
-            if (data.success && data.voices) {
+            const voiceGroups = engine === 'kokoro_replicate' ? data.replicate_kokoro_voices : data.voices;
+            if (data.success && voiceGroups) {
                 // Flatten the nested voice structure, keeping lang_code for each voice
-                Object.entries(data.voices).forEach(([langKey, langConfig]) => {
+                Object.entries(voiceGroups).forEach(([langKey, langConfig]) => {
                     const langLabel = langConfig.language || langKey;
                     const langCode = langConfig.lang_code || 'a';
                     // Add built-in voices
@@ -4063,8 +4064,9 @@ async function populateLibraryVoiceSelects(engine) {
                 }
             } else {
                 const data = await getVoicesCached();
-                if (data.success && data.voices) {
-                    Object.entries(data.voices).forEach(([langKey, langConfig]) => {
+                const voiceGroups = catalogEngine === 'kokoro_replicate' ? data.replicate_kokoro_voices : data.voices;
+                if (data.success && voiceGroups) {
+                    Object.entries(voiceGroups).forEach(([langKey, langConfig]) => {
                         const langLabel = langConfig.language || langKey;
                         const langCode = langConfig.lang_code || 'a';
                         (langConfig.voices || []).forEach(voiceName => {
@@ -4228,8 +4230,9 @@ async function populateLibraryVoiceSelects(engine) {
                 }
             } else {
                 const data = await getVoicesCached();
-                if (data.success && data.voices) {
-                    Object.entries(data.voices).forEach(([langKey, langConfig]) => {
+                const voiceGroups = catalogEngine === 'kokoro_replicate' ? data.replicate_kokoro_voices : data.voices;
+                if (data.success && voiceGroups) {
+                    Object.entries(voiceGroups).forEach(([langKey, langConfig]) => {
                         const langLabel = langConfig.language || langKey;
                         const langCode = langConfig.lang_code || 'a';
                         (langConfig.voices || []).forEach(voiceName => {
@@ -6139,8 +6142,9 @@ async function _libAwrPopulateVoices(engineName) {
                 });
             }
         } else {
-            if (window.availableVoices) {
-                Object.values(window.availableVoices).forEach(vc => {
+            const voiceGroups = engineName === 'kokoro_replicate' ? window.replicateKokoroVoices : window.availableVoices;
+            if (voiceGroups) {
+                Object.values(voiceGroups).forEach(vc => {
                     const grp = document.createElement('optgroup');
                     grp.label = vc.language || 'Voices';
                     (vc.voices || []).forEach(name => {

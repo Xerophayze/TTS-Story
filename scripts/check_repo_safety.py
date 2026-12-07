@@ -26,6 +26,7 @@ SECRET_CONFIG_KEYS = {
     "openai_tts_api_key",
     "localai_tts_api_key",
     "gemini_api_key",
+    "gemini_tts_api_key",
     "replicate_api_key",
     "llm_local_api_key",
     "chatterbox_turbo_replicate_api_token",

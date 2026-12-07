@@ -10,10 +10,12 @@ TTS-Story is a web-based, multi-voice text-to-speech application for creating na
 
 ## Recent updates
 
+- **Cloud voice catalogs:** Check models and voices in Settings for ElevenLabs, Gemini TTS, and OpenAI without generating audio. Live checks covered ElevenLabs Multilingual v2 and v4, both Gemini 3.8 TTS models, and OpenAI Speech and experimental [Realtime narration](docs/help/engines/openai-tts.md). OpenAI's hosted legacy speech models retire January 6, 2027.
+- **Hosted Kokoro fixes:** Replicate uses its own voice list in Generate and Library, and Quick Test now returns playable audio. Local voices and blends are unchanged.
 - **[Docker engine setup](docs/docker.md#install-local-engines-from-settings):** Install engines from the local Docker UI, keep runtimes across container upgrades, and see a notice before first-use model downloads. CPU and NVIDIA CUDA synthesis were verified. Thanks to [shopsD](https://github.com/shopsD) for the original [Docker contribution](https://github.com/Xerophayze/TTS-Story/pull/46).
 - **Library security fix:** Library requests now validate job and file paths. Thanks to **Kayra ([@kayrastos](https://github.com/kayrastos)) / VELNAR** for reporting the issue privately and reviewing the fix. **Update and restart TTS-Story.** The app now listens on the local computer by default; enable LAN access under **Settings → Network & remote admin** only if you need it. See [network setup and private reporting](SECURITY.md).
 - **[Faster Audio Library](docs/help/library/audio-library.md):** Existing productions are indexed on first use, so later starts can show the saved listing while changes are checked in the background.
-- **[Claude text prep](docs/help/llm/cloud-providers.md):** Direct Anthropic support for manuscript prep and speaker profiles, with model discovery and fallback profiles. Based on work by [ToxicToucan](https://github.com/ToxicToucan).
+- **[Claude text prep](docs/help/llm/cloud-providers.md):** Direct Anthropic support for manuscript prep and speaker profiles, verified live with Claude Sonnet 5.5. Profile generation also works with the built-in instructions when no override is set. Based on work by [ToxicToucan](https://github.com/ToxicToucan).
 - **[Experimental opening-tag prep](docs/help/create-audio/speaker-tags.md):** Try an opening-tag-only prompt that converts model output back to paired tags. The standard directed prompt remains available.
 
 ## Interface tour
@@ -162,7 +164,7 @@ Cloud engines perform model inference remotely and therefore require **no local 
 | **[ElevenLabs](docs/help/engines/elevenlabs.md)** | **0 GB** | API key, model/voice access, and character quota | Subscription and concurrency limits apply. |
 | **[Gemini TTS · Flash / Flash-Lite](docs/help/engines/gemini-tts.md)** | **0 GB** | Dedicated Gemini TTS API key, model access, and quota | Preset or Google-hosted designed voices, passage direction, and billable cloud requests; local reference samples are not uploaded. |
 | **[Breeze API](docs/help/engines/breeze-api.md)** | **0 GB** | API key, credits, model and local sample or saved voice ID | Production-scoped uploads, cloning and passage direction. Commercial outputs require an active paid subscription at generation time, not just credits. Separate from local Breeze. |
-| **[OpenAI-compatible TTS](docs/help/engines/openai-tts.md)** | **0 GB** | Compatible endpoint, model, voice, and key when required | Cost and capabilities depend on the endpoint. |
+| **[OpenAI / compatible TTS](docs/help/engines/openai-tts.md)** | **0 GB** | OpenAI key, or a compatible endpoint and any credentials it requires | Experimental Realtime narration for OpenAI; `/audio/speech` for compatible services. |
 | **[LocalAI TTS](docs/help/engines/localai-tts.md)** | Depends on the LocalAI host | Running LocalAI server with a TTS model; key only if authentication is enabled | Discovers TTS models and saved profiles, while also accepting freeform voice/speaker IDs and language values for models that do not advertise a voice catalog. |
 
 VRAM use changes with precision, attention backend, chunk length, transcription device, drivers, and other loaded applications. FP16/bfloat16 generally use less memory than float32. NVIDIA CUDA is the primary tested path for the heavier local engines. Setup detects and validates optional FlashAttention 2 for Qwen3; when its CUDA/C++ build toolchain is unavailable, TTS-Story automatically uses PyTorch SDPA acceleration instead.

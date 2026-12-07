@@ -25,6 +25,7 @@ ELEVENLABS_OUTPUT_FORMATS = {
     "wav_44100": ("wav", 44100),
 }
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_SUPPORTED_THREE_LETTER_LANGUAGES = {"ast", "yue", "ceb", "fil", "kam", "ckb"}
 
 
 class ElevenLabsError(RuntimeError):
@@ -306,9 +307,14 @@ class ElevenLabsEngine(TtsEngineBase):
                 "speed": native_speed,
             },
         }
-        language_code = str(extra.get("language_code") or assignment.lang_code or "").strip()
-        if language_code:
-            payload["language_code"] = language_code
+        # Multilingual v2 detects language from text and rejects an explicit code.
+        # Other models accept base language tags, not UI locales like en-US.
+        language = str(extra.get("language_code") or assignment.lang_code or "").strip().lower()
+        language = re.split(r"[-_]", language, maxsplit=1)[0]
+        if model_id != "eleven_multilingual_v2" and (
+            re.fullmatch(r"[a-z]{2}", language) or language in _SUPPORTED_THREE_LETTER_LANGUAGES
+        ):
+            payload["language_code"] = language
         if previous_text:
             payload["previous_text"] = previous_text
         if next_text:
@@ -426,6 +432,16 @@ class ElevenLabsEngine(TtsEngineBase):
     @staticmethod
     def _response_error(response: Any) -> str:
         status = int(getattr(response, "status_code", 0) or 0)
+        if status in {401, 403}:
+            try:
+                payload = response.json()
+                detail = payload.get('detail') or payload.get('error') or payload
+                code = (detail.get('status') or detail.get('code')) if isinstance(detail, dict) else None
+            except (ValueError, AttributeError):
+                code = None
+            if code == 'missing_permissions':
+                return (f"The ElevenLabs key lacks permission for this request ({status}). "
+                        "Allow models and voices to be read for the catalog, and enable Text to Speech for synthesis.")
         messages = {
             401: "ElevenLabs rejected the API key (401). Check the key in Settings.",
             402: "ElevenLabs reports that the account quota or billing allowance is exhausted (402).",
@@ -435,8 +451,7 @@ class ElevenLabsEngine(TtsEngineBase):
         }
         if status in messages:
             return messages[status]
-        detail = str(getattr(response, "text", "") or "").strip().replace("\n", " ")[:300]
-        return f"ElevenLabs request failed ({status}){': ' + detail if detail else '.'}"
+        return f"ElevenLabs request failed (HTTP {status}). Check the provider status and try again."
 
     @staticmethod
     def _clamp_float(value: Any, minimum: float, maximum: float, fallback: float) -> float:

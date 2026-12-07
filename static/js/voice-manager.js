@@ -676,6 +676,7 @@ async function loadVoices() {
         if (data.success) {
             voiceData = data.voices;
             window.availableVoices = data.voices; // Make globally accessible
+            window.replicateKokoroVoices = data.replicate_kokoro_voices || {};
             updateCustomVoiceMap(data.voices);
             samplesReady = data.samples_ready;
             updateSampleStatus(data);

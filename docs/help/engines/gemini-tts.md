@@ -4,7 +4,7 @@ Gemini TTS generates speech through Google's API. It is separate from the Gemini
 
 ## Set up and assign voices
 
-1. Open **Settings → Engines → Gemini TTS** and save the TTS API key.
+1. Open **Settings → Engines → Gemini TTS** and enter the dedicated TTS API key. Use **Test connection & load models and voices** to check model access and list presets and hosted voices without generating audio, then save the provider.
 2. Load the voice catalog and test the connection.
 3. Choose a Gemini narration engine on the Generate page before assigning voices.
 4. Open each speaker in the Cast list and select a Google preset or saved custom voice. Play its preview when available.

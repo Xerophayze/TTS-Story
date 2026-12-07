@@ -28,7 +28,7 @@ The adapter produces 24 kHz speech before TTS-Story performs any requested final
 
 Create a Replicate API token, enter it under **Settings → Engines → Kokoro Cloud**, click **Save provider**, and select **Kokoro · Replicate** as the job engine. The token and Replicate parallel-request limit are shared with Chatterbox Cloud. TTS-Story calls a pinned `jaaari/kokoro-82m` model version and submits text, voice, and speed.
 
-Replicate uses its own supported voice names. A local `custom_...` blend is not uploaded to the hosted model and should be used with local Kokoro instead.
+Replicate uses its own supported voice names. Generate and Library show only the hosted catalog when this engine is selected. Replicate uses `af_bella` if no voice is assigned; local-only `af_heart` and custom blends are not accepted. **Quick Test** sends a billable request to Replicate and plays the returned audio.
 
 ## Controls TTS-Story exposes
 

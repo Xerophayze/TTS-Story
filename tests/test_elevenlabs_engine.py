@@ -36,6 +36,34 @@ def _converter(payload, **kwargs):
     return _wav_bytes()
 
 
+@pytest.mark.parametrize(('model', 'locale', 'expected'), [
+    ('eleven_multilingual_v2', 'en-US', None),
+    ('eleven_multilingual_v2', 'fr', None),
+    ('eleven_flash_v2_5', 'pt_BR', 'pt'),
+    ('eleven_flash_v2_5', 'en-US', 'en'),
+    ('eleven_flash_v2_5', 'a', None),
+    ('eleven_v3', 'yue-HK', 'yue'),
+])
+def test_speech_respects_model_specific_language_contract(model, locale, expected):
+    requests = []
+    engine = ElevenLabsEngine('test-only', model_id=model, audio_converter=_converter,
+                              request_func=lambda *a, **kw: requests.append(kw['json']) or FakeResponse())
+    assert engine.generate_audio('A brief test.', lang_code=locale).startswith(b'RIFF')
+    assert requests[0].get('language_code') == expected
+    if expected is None:
+        assert 'language_code' not in requests[0]
+
+
+@pytest.mark.parametrize('status', [401, 403])
+def test_restricted_catalog_key_reports_scope_without_echoing_provider_message(status):
+    engine = ElevenLabsEngine('test-only', request_func=lambda *a, **kw: FakeResponse(
+        status=status, payload={'detail': {'status': 'missing_permissions', 'message': 'private provider response'}},
+    ))
+    with pytest.raises(ElevenLabsError, match='lacks permission') as error:
+        engine.list_voices()
+    assert 'private provider response' not in str(error.value)
+
+
 def test_catalogs_and_subscription_are_normalized():
     responses = [
         FakeResponse(payload=[{

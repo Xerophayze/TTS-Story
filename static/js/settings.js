@@ -15,16 +15,21 @@ const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 const ELEVENLABS_BASE_URL = 'https://api.elevenlabs.io';
 const OPENAI_TTS_BASE_URL = 'https://api.openai.com/v1';
 const LOCALAI_TTS_BASE_URL = 'http://localhost:8080/v1';
+const OPENAI_REALTIME_MODEL = 'gpt-realtime-2.1-mini';
 const OPENAI_TTS_MODELS = [
-    ['gpt-4o-mini-tts', 'GPT-4o mini TTS'],
-    ['gpt-4o-mini-tts-2025-12-15', 'GPT-4o mini TTS (2025-12-15 snapshot)'],
-    ['tts-1', 'TTS-1'],
-    ['tts-1-hd', 'TTS-1 HD'],
+    [OPENAI_REALTIME_MODEL, 'GPT-Realtime 2.1 mini (experimental narration)'],
+    ['gpt-4o-mini-tts', 'GPT-4o mini TTS (legacy)'],
+    ['gpt-4o-mini-tts-2025-12-15', 'GPT-4o mini TTS (2025-12-15, legacy)'],
+    ['gpt-4o-mini-tts-2025-03-20', 'GPT-4o mini TTS (2025-03-20, legacy)'],
+    ['tts-1', 'TTS-1 (legacy)'],
+    ['tts-1-hd', 'TTS-1 HD (legacy)'],
 ];
 const OPENAI_TTS_VOICES = [
     'alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'onyx',
     'nova', 'sage', 'shimmer', 'verse', 'marin', 'cedar',
 ];
+let settingsOpenAITtsVerifiedModels = null;
+let settingsOpenAITtsLoadedVoices = null;
 let settingsAzureSpeechVoices = [];
 let settingsEdgeTtsVoices = [];
 let settingsElevenLabsVoices = [];
@@ -1485,16 +1490,21 @@ function setupSettingsListeners() {
     if (localAIConsent) {
         localAIConsent.addEventListener('change', () => fetchLocalAITtsCatalog());
     }
-    const openAITtsCustomVoices = document.getElementById('openai-tts-custom-voices');
-    if (openAITtsCustomVoices) {
-        openAITtsCustomVoices.addEventListener('change', () => {
-            populateOpenAITtsSettingsOptions({
-                openai_tts_model: document.getElementById('openai-tts-custom-model')?.value?.trim()
-                    || document.getElementById('openai-tts-model')?.value
-                    || 'gpt-4o-mini-tts',
-                openai_tts_default_voice: document.getElementById('openai-tts-default-voice')?.value || 'coral',
-                openai_tts_custom_voices: openAITtsCustomVoices.value,
-            });
+    document.getElementById('fetch-openai-tts-catalog')?.addEventListener('click', event => fetchOpenAITtsSettingsCatalog(event.currentTarget));
+    for (const id of ['openai-tts-custom-voices', 'openai-tts-model', 'openai-tts-custom-model']) {
+        document.getElementById(id)?.addEventListener('change', () => {
+            if (id === 'openai-tts-model') document.getElementById('openai-tts-custom-model').value = '';
+            settingsOpenAITtsLoadedVoices = null;
+            document.getElementById('openai-tts-catalog-status').textContent = '';
+            populateOpenAITtsSettingsOptions(readOpenAITtsSettingsChoices());
+        });
+    }
+    for (const id of ['openai-tts-api-key', 'openai-tts-base-url']) {
+        document.getElementById(id)?.addEventListener('input', () => {
+            settingsOpenAITtsVerifiedModels = null;
+            settingsOpenAITtsLoadedVoices = null;
+            document.getElementById('openai-tts-catalog-status').textContent = '';
+            populateOpenAITtsSettingsOptions(readOpenAITtsSettingsChoices());
         });
     }
     const azureDefaultVoice = document.getElementById('azure-speech-default-voice');
@@ -2172,6 +2182,44 @@ function setCheckboxValue(id, checked, fallback = false) {
     el.checked = checked ?? fallback;
 }
 
+function readOpenAITtsSettingsChoices() {
+    const value = id => document.getElementById(`openai-tts-${id}`)?.value?.trim() || '';
+    return {
+        openai_tts_base_url: value('base-url') || OPENAI_TTS_BASE_URL,
+        openai_tts_api_key: value('api-key'),
+        openai_tts_model: value('custom-model') || value('model') || 'gpt-4o-mini-tts',
+        openai_tts_default_voice: value('default-voice') || 'coral',
+        openai_tts_custom_voices: value('custom-voices'),
+    };
+}
+
+async function fetchOpenAITtsSettingsCatalog(button) {
+    const status = document.getElementById('openai-tts-catalog-status');
+    const draft = readOpenAITtsSettingsChoices();
+    button.disabled = true;
+    status.textContent = 'Loading model and voice choices…';
+    try {
+        const response = await fetch('/api/openai-tts/catalog', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({api_key: draft.openai_tts_api_key, base_url: draft.openai_tts_base_url,
+                model: draft.openai_tts_model, custom_voices: draft.openai_tts_custom_voices}),
+        });
+        const data = await response.json();
+        const current = readOpenAITtsSettingsChoices();
+        if (Object.keys(draft).some(key => current[key] !== draft[key])) {
+            status.textContent = 'Settings changed while loading. Click again to check these selections.';
+            return;
+        }
+        if (!response.ok || !data.success) throw new Error(data.error || 'Could not load the catalog.');
+        settingsOpenAITtsVerifiedModels = data.verified ? data.models.map(m => [m.model_id, m.name]) : null;
+        settingsOpenAITtsLoadedVoices = data.voices.map(voice => [voice.voice_id, voice.display_name]);
+        populateOpenAITtsSettingsOptions(current);
+        status.textContent = [...(data.verified ? [`${data.models.length} speech models verified; ${data.voices.length} voice choices for the selected model. No audio generated.`] : []),
+            ...data.warnings].join(' ');
+    } catch (error) { status.textContent = error.message || 'Could not load the catalog.'; }
+    finally { button.disabled = false; }
+}
+
 function populateOpenAITtsSettingsOptions(settings) {
     const populate = (id, entries, selected) => {
         const select = document.getElementById(id);
@@ -2190,14 +2238,20 @@ function populateOpenAITtsSettingsOptions(settings) {
         select.value = selected || normalized[0]?.[0] || '';
     };
 
+    const model = settings.openai_tts_model || 'gpt-4o-mini-tts';
+    const base = String(settings.openai_tts_base_url || OPENAI_TTS_BASE_URL).trim().replace(/\/+$/, '').toLowerCase();
+    const official = [OPENAI_TTS_BASE_URL, `${OPENAI_TTS_BASE_URL}/audio/speech`].includes(base);
+    const realtime = official && model === OPENAI_REALTIME_MODEL;
+    const excluded = realtime ? ['fable', 'onyx', 'nova'] : official && ['tts-1', 'tts-1-hd'].includes(model) ? ['ballad', 'verse', 'marin', 'cedar'] : [];
+    const presets = OPENAI_TTS_VOICES.filter(voice => !excluded.includes(voice));
     const customVoices = String(settings.openai_tts_custom_voices || '')
         .split(',')
         .map(value => value.trim())
-        .filter(Boolean);
+        .filter(value => value && (!realtime || /^voice_[A-Za-z0-9_-]+$/.test(value)));
     populate(
         'openai-tts-model',
-        OPENAI_TTS_MODELS,
-        settings.openai_tts_model || 'gpt-4o-mini-tts'
+        official ? settingsOpenAITtsVerifiedModels || OPENAI_TTS_MODELS : OPENAI_TTS_MODELS.filter(([value]) => value !== OPENAI_REALTIME_MODEL),
+        model
     );
     setElementValue(
         'openai-tts-custom-model',
@@ -2207,7 +2261,7 @@ function populateOpenAITtsSettingsOptions(settings) {
     );
     populate(
         'openai-tts-default-voice',
-        [...new Set([...OPENAI_TTS_VOICES, ...customVoices])].map(value => [
+        settingsOpenAITtsLoadedVoices || [...new Set([...presets, ...customVoices])].map(value => [
             value,
             OPENAI_TTS_VOICES.includes(value)
                 ? value.charAt(0).toUpperCase() + value.slice(1)
@@ -2381,6 +2435,8 @@ function applySettings(settings) {
     );
     setElementValue('openai-tts-api-key', settings.openai_tts_api_key || '');
     setElementValue('openai-tts-base-url', settings.openai_tts_base_url || OPENAI_TTS_BASE_URL, OPENAI_TTS_BASE_URL);
+    settingsOpenAITtsVerifiedModels = null;
+    settingsOpenAITtsLoadedVoices = null;
     populateOpenAITtsSettingsOptions(settings);
     setElementValue('openai-tts-custom-voices', settings.openai_tts_custom_voices || '');
     setElementValue('openai-tts-instructions', settings.openai_tts_instructions || '');
@@ -3203,6 +3259,8 @@ async function saveSettings() {
                 try { sessionStorage.setItem('ttsStoryRemoteAdminToken', remoteToken); } catch (_) {}
             }
             settingsNotify('Settings saved', 'success');
+            window.refreshGeminiCatalogAfterSettingsSave?.();
+            if (typeof loadOpenAITtsCatalog === 'function') void loadOpenAITtsCatalog(true);
             // Refresh status bar - loadHealthStatus is defined in main.js
             if (typeof loadHealthStatus === 'function') {
                 loadHealthStatus();

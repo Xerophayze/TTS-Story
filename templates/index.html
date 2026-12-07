@@ -1264,7 +1264,7 @@
                             </div>
                             <div class="engine-actions">
                                 <button type="button" class="btn btn-secondary engine-save-provider" data-save-provider>Save provider</button>
-                                <button type="button" class="btn btn-ghost" id="fetch-elevenlabs-catalog">Test connection &amp; load catalog</button>
+                                <button type="button" class="btn btn-ghost" id="fetch-elevenlabs-catalog">Test connection &amp; load models and voices</button>
                                 <span class="engine-actions-note">Keys are saved in plain text in config.json. Never share that file.</span>
                             </div>
                             <span id="elevenlabs-catalog-status" class="help-text engine-action-status" aria-live="polite"></span>
@@ -1280,7 +1280,7 @@
                                     <span class="engine-status-pill" data-engine-status-pill>Checking…</span>
                                     <button type="button" class="help-icon" data-help-id="engine-openai-tts" aria-label="Help: OpenAI-compatible TTS">?</button>
                                 </div>
-                                <p class="engine-desc">Use OpenAI's speech API or another service implementing the same <code>/audio/speech</code> request.</p>
+                                <p class="engine-desc">Use OpenAI Realtime or an OpenAI-compatible <code>/audio/speech</code> endpoint. OpenAI’s legacy hosted speech models retire January 6, 2027.</p>
                             </div>
                             <div class="settings-form-grid">
                                 <div class="form-group">
@@ -1301,7 +1301,7 @@
                                         <option value="tts-1">TTS-1</option>
                                         <option value="tts-1-hd">TTS-1 HD</option>
                                     </select>
-                                    <small>Compatible endpoint model IDs saved previously are retained automatically.</small>
+                                    <small>Realtime narration is experimental. Test short passages first; chunks with a mismatched transcript are rejected. Compatible endpoint model IDs are retained.</small>
                                 </div>
                                 <div class="form-group">
                                     <label for="openai-tts-custom-model">Custom compatible model ID</label>
@@ -1342,9 +1342,11 @@
                                 </div>
                             </div>
                             <div class="engine-actions">
+                                <button type="button" class="btn btn-ghost" id="fetch-openai-tts-catalog">Test connection &amp; load models and voices</button>
                                 <button type="button" class="btn btn-secondary engine-save-provider" data-save-provider>Save provider</button>
                                 <span class="engine-actions-note">Keys are saved in plain text in config.json. Never share that file.</span>
                             </div>
+                            <span id="openai-tts-catalog-status" class="help-text engine-action-status" aria-live="polite"></span>
                             <p class="help-text engine-note">Provider charges and limits apply.</p>
                         </div>
 
@@ -1372,7 +1374,7 @@
                             </div>
                             <div class="engine-actions">
                                 <button type="button" class="btn btn-secondary engine-save-provider" data-save-provider>Save provider</button>
-                                <button type="button" class="btn btn-ghost" id="gemini-tts-test">Test key / model access (no synthesis)</button>
+                                <button type="button" class="btn btn-ghost" id="gemini-tts-test">Test connection &amp; load models and voices</button>
                                 <button type="button" class="btn btn-ghost" onclick="window.openGeminiVoiceDesigner()">Design / browse Google voices</button>
                                 <span class="engine-actions-note">Keys are saved in plain text in config.json. Never share that file.</span>
                             </div>
@@ -3311,13 +3313,13 @@
 
     <script src="/static/js/help.js?v=4"></script>
     <script src="/static/js/localai-models.js?v=1"></script>
-    <script src="/static/js/main.js?v=103"></script>
+    <script src="/static/js/main.js?v=104"></script>
     <script src="/static/js/breeze-api.js?v=5"></script>
-    <script src="/static/js/gemini-tts.js?v=13"></script>
+    <script src="/static/js/gemini-tts.js?v=14"></script>
     <script src="/static/js/queue.js?v=9"></script>
-<script src="/static/js/library.js?v=66"></script>
-    <script src="/static/js/voice-manager.js?v=19"></script>
-<script src="/static/js/settings.js?v=41"></script>
+<script src="/static/js/library.js?v=67"></script>
+<script src="/static/js/voice-manager.js?v=20"></script>
+<script src="/static/js/settings.js?v=43"></script>
     <script src="/static/js/tutorial.js?v=10"></script>
     <script src="/static/js/studio.js?v=1"></script>
     <script src="/static/js/manuscript-view.js?v=1"></script>

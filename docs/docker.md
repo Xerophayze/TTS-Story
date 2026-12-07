@@ -45,6 +45,8 @@ The first generation with a model-backed engine shows a notice if supporting fil
 
 Verified in Docker Desktop's Linux container on an NVIDIA RTX 5080: Kokoro, Chatterbox, VoxCPM 1.5, Qwen3 Custom Voice and Voice Clone, OmniVoice, IndexTTS 2 and 2.5, Dot.TTS, Audio8 TTS, and standard Breeze TTS 2 on CUDA; Pocket presets and cloning and KittenTTS on CPU. The installable Edge client was verified against its hosted service. Experimental Breeze Q8 needs Vulkan tooling and a visible Vulkan GPU; the CUDA overlay does not provide those prerequisites.
 
+Cloud smoke tests generated audio with Gemini Flash and Flash-Lite, Breeze API, Kokoro and Chatterbox on Replicate, OpenAI Speech and Realtime, and ElevenLabs Multilingual v2 and v4. Gemini also passed directed manuscript prep through chapter and full-story playback in the Library, and Claude passed tagging and speaker-profile generation. Azure Speech was verified on the Windows host, not in the container; no LocalAI server was configured for this Docker pass.
+
 ## Experimental local KittenTTS (CPU)
 
 Use this overlay instead of the CUDA overlay to build KittenTTS into the image:

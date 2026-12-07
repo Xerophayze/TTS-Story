@@ -95,7 +95,7 @@ from src.local_llm_processor import (
     LLM_PROVIDER_LMSTUDIO,
     LLM_PROVIDER_OLLAMA,
 )
-from src.replicate_api import ReplicateAPI
+from src.replicate_api import ReplicateAPI, replicate_kokoro_voice_catalog, require_replicate_kokoro_voice
 from src.system_tools import find_system_tool
 from src.text_processor import TextProcessor
 from src.engines import TtsEngineBase
@@ -158,8 +158,11 @@ from src.engines.openai_tts_engine import (
     DEFAULT_OPENAI_TTS_BASE_URL,
     DEFAULT_OPENAI_TTS_MODEL,
     DEFAULT_OPENAI_TTS_VOICE,
-    OPENAI_TTS_VOICES,
+    OPENAI_TTS_MODELS,
+    is_official_openai_tts,
+    openai_tts_presets,
 )
+from src.engines.openai_realtime import REALTIME_MODEL
 from src.engines.localai_tts_engine import DEFAULT_LOCALAI_TTS_BASE_URL, LocalAITTSEngine
 from src.engines.breeze_api_engine import BreezeAPIEngine, BreezeAPIError
 from src.engines.gemini_tts_engine import GeminiTTSEngine, GEMINI_TTS_MODELS, GEMINI_TTS_VOICES
@@ -1757,6 +1760,9 @@ def _validate_voice_assignments_for_engine(
 
         if engine_name in {"kokoro", "qwen3_custom"} and not voice:
             missing_voices.append(speaker)
+
+        if engine_name == "kokoro_replicate":
+            require_replicate_kokoro_voice(voice or default_assignment.get("voice"), speaker)
 
         if engine_name == "azure_speech":
             default_voice = (config.get("azure_speech_default_voice") or "").strip()
@@ -3425,7 +3431,7 @@ def _create_engine(engine_name: str, config: Dict) -> TtsEngineBase:
     if engine_name == "openai_tts":
         base_url = (config.get("openai_tts_base_url") or DEFAULT_OPENAI_TTS_BASE_URL).strip()
         api_key = (config.get("openai_tts_api_key") or "").strip()
-        if "api.openai.com" in base_url.lower() and not api_key:
+        if is_official_openai_tts(base_url) and not api_key:
             raise ValueError("An OpenAI API key is required for the official OpenAI TTS endpoint.")
         return get_engine(
             "openai_tts",
@@ -7212,6 +7218,7 @@ def get_voices():
     return jsonify({
         "success": True,
         "voices": voice_manager.get_all_voices(),
+        "replicate_kokoro_voices": replicate_kokoro_voice_catalog(),
         "samples_ready": voice_manager.all_samples_present(),
         "missing_samples": missing,
         "total_unique_voices": voice_manager.total_unique_voice_count(),
@@ -7372,10 +7379,8 @@ def get_edge_tts_voices():
     })
 
 
-@app.route('/api/gemini-tts/catalog')
-def gemini_tts_catalog():
+def _gemini_tts_voices(key):
     voices = [{'short_name': v, 'display_name': v, 'locale': ''} for v in GEMINI_TTS_VOICES]
-    key = load_config().get('gemini_tts_api_key')
     warning = None
     if key:
         try:
@@ -7383,8 +7388,18 @@ def gemini_tts_catalog():
                 voice_id = voice.get('id')
                 if is_gemini_voice(voice_id) and str(voice_id).startswith('voice_'):
                     voices.append({'short_name': voice_id, 'display_name': 'Designed: ' + str(voice.get('display_name') or voice.get('displayName') or voice_id), 'locale': '', 'designed': True})
-        except Exception as exc:
-            warning = str(exc)
+        except Exception:
+            warning = 'Google did not return hosted voices. Check project permissions and try again.'
+    return voices, warning
+
+
+@app.route('/api/gemini-tts/catalog', methods=['GET', 'POST'])
+def gemini_tts_catalog():
+    if request.method == 'POST':
+        key = str((request.get_json(silent=True) or {}).get('api_key') or '').strip()
+        return _check_gemini_tts_models(key, include_voices=True)
+    key = load_config().get('gemini_tts_api_key')
+    voices, warning = _gemini_tts_voices(key)
     return jsonify(success=True, voices=voices, warning=warning, design_available=bool(key))
 
 
@@ -7435,19 +7450,34 @@ def gemini_tts_delete_voice(voice_id):
 @app.route('/api/gemini-tts/test', methods=['POST'])
 def gemini_tts_test():
     """Read model metadata only; never submit billable speech as a key test."""
-    import requests as http
     key = str((request.get_json(silent=True) or {}).get('api_key') or '').strip()
+    return _check_gemini_tts_models(key, include_voices=False)
+
+
+def _check_gemini_tts_models(key, *, include_voices):
+    import requests as http
     if not key:
         return jsonify(success=False, error='Enter the dedicated Gemini TTS API key.'), 400
+    models = []
     try:
-        for model in GEMINI_TTS_MODELS.values():
+        for engine, model in GEMINI_TTS_MODELS.items():
             result = http.get(f'https://generativelanguage.googleapis.com/v1beta/models/{model}',
                               headers={'x-goog-api-key': key}, timeout=(5, 15), allow_redirects=False)
-            if result.status_code != 200:
-                return jsonify(success=False, error=f'Google model check returned HTTP {result.status_code}. Check key, project access, and model availability.'), 400
-        return jsonify(success=True, message='Both TTS models are visible. Save Settings, then use Quick Test to verify synthesis and quota (billable).')
+            models.append({'engine': engine, 'model_id': model, 'http_status': result.status_code,
+                           'available': result.status_code == 200})
     except http.RequestException:
         return jsonify(success=False, error='Could not reach Google. Check network access and try again.'), 502
+    unavailable = [f"{m['model_id']} (HTTP {m['http_status']})" for m in models if not m['available']]
+    if unavailable and (not include_voices or len(unavailable) == len(models)):
+        return jsonify(success=False, models=models,
+                       error='Unable to verify: ' + ', '.join(unavailable) + '. Check key, project access, and model availability.'), 400
+    if not include_voices:
+        return jsonify(success=True, models=models, message='Both TTS models are visible. Save Settings, then use Quick Test to verify synthesis and quota (billable).')
+    voices, warning = _gemini_tts_voices(key)
+    warnings = (['Could not verify: ' + ', '.join(unavailable) + '.'] if unavailable else [])
+    if warning:
+        warnings.append(warning)
+    return jsonify(success=True, models=models, voices=voices, warnings=warnings)
 
 
 @app.route('/api/breeze-api/catalog', methods=['GET', 'POST'])
@@ -7564,7 +7594,7 @@ def get_elevenlabs_catalog():
     """Validate ElevenLabs credentials and return models, voices, and quota usage."""
     data = (request.get_json(silent=True) or {}) if request.method == 'POST' else {}
     config = load_config()
-    api_key = (data.get('api_key') or config.get('elevenlabs_api_key') or '').strip()
+    api_key = str(data.get('api_key', config.get('elevenlabs_api_key')) or '').strip()
     base_url = (
         data.get('base_url')
         or config.get('elevenlabs_base_url')
@@ -7631,15 +7661,53 @@ def get_elevenlabs_catalog():
     })
 
 
-@app.route('/api/openai-tts/catalog', methods=['GET'])
+@app.route('/api/openai-tts/catalog', methods=['GET', 'POST'])
 def get_openai_tts_catalog():
-    """Return official voices plus locally configured compatible voice IDs."""
+    """GET reads the saved choices; POST verifies the unsaved official credentials."""
     config = load_config()
+    data = (request.get_json(silent=True) or {}) if request.method == 'POST' else {}
+    base_url = data.get('base_url', config.get('openai_tts_base_url'))
+    official = is_official_openai_tts(base_url)
+    model = str(data.get('model', config.get('openai_tts_model')) or DEFAULT_OPENAI_TTS_MODEL).strip()
+    known = dict(OPENAI_TTS_MODELS)
     custom = [
-        value.strip() for value in str(config.get("openai_tts_custom_voices") or "").split(",")
+        value.strip() for value in str(data.get('custom_voices', config.get('openai_tts_custom_voices')) or '').split(',')
         if value.strip()
     ]
-    voice_ids = list(dict.fromkeys([*OPENAI_TTS_VOICES, *custom]))
+    if official and model == REALTIME_MODEL:
+        custom = [voice_id for voice_id in custom if re.fullmatch(r'voice_[A-Za-z0-9_-]+', voice_id)]
+    presets = openai_tts_presets(model, official)
+    voice_ids = list(dict.fromkeys([*presets, *custom]))
+    models = [{'model_id': value, 'name': name} for value, name in known.items()
+              if official or value != REALTIME_MODEL]
+    verified = False
+    warnings = []
+    if request.method == 'POST' and official:
+        import requests as http
+        key = str(data.get('api_key') or '').strip()
+        if not key:
+            return jsonify(success=False, error='Enter an OpenAI API key.'), 400
+        try:
+            result = http.get(f'{DEFAULT_OPENAI_TTS_BASE_URL}/models', headers={'Authorization': f'Bearer {key}'},
+                              timeout=(5, 15), allow_redirects=False)
+            if result.status_code != 200:
+                message = {401: 'OpenAI rejected the API key. Check that the key is valid for the intended project.',
+                           403: 'OpenAI denied model listing. Check the key’s Models read permission.'}.get(
+                               result.status_code, 'Could not verify the OpenAI model catalog.')
+                return jsonify(success=False, error=f'{message} (HTTP {result.status_code})'), 400
+            rows = result.json()['data']
+            if not isinstance(rows, list):
+                raise ValueError('Invalid provider catalog')
+            accessible = {item.get('id') for item in rows if isinstance(item, dict)}
+        except (http.RequestException, ValueError, KeyError, TypeError):
+            return jsonify(success=False, error='Could not load the OpenAI model catalog. Check network access and try again.'), 502
+        models = [item for item in models if item['model_id'] in accessible]
+        verified = True
+        if model not in {item['model_id'] for item in models}:
+            warnings.append('The selected model was not found among verified speech models. Your saved choice has not changed.')
+    elif request.method == 'POST':
+        models = [{'model_id': model, 'name': model}]
+        warnings.append('Compatible endpoints use their own model and voice lists. No request was sent; verify with your provider or Quick Test.')
     voices = [{
         "short_name": voice_id,
         "voice_id": voice_id,
@@ -7650,13 +7718,10 @@ def get_openai_tts_catalog():
     return jsonify({
         "success": True,
         "voices": voices,
-        "models": [
-            {"model_id": "gpt-4o-mini-tts", "name": "GPT-4o mini TTS"},
-            {"model_id": "gpt-4o-mini-tts-2025-12-15", "name": "GPT-4o mini TTS (2025-12-15 snapshot)"},
-            {"model_id": "tts-1", "name": "TTS-1"},
-            {"model_id": "tts-1-hd", "name": "TTS-1 HD"},
-        ],
-        "configured_model": config.get("openai_tts_model") or DEFAULT_OPENAI_TTS_MODEL,
+        "models": models,
+        "configured_model": model,
+        "verified": verified,
+        "warnings": warnings,
     })
 
 
@@ -10942,12 +11007,7 @@ def process_gemini_speaker_profiles():
                     "error": "Gemini API key not configured"
                 }), 400
         prompt_prefix = prompt_override or (config.get('gemini_speaker_profile_prompt') or '').strip()
-        if not prompt_prefix:
-            return jsonify({
-                "success": False,
-                "error": "Speaker profile prompt not configured"
-            }), 400
-
+        # This is an optional override; the composer always adds the built-in profile instructions.
         processed_text = (data.get('processed_text') or '').strip()
         profile_excerpts = build_speaker_profile_excerpts(processed_text, speakers)
         prompt = compose_gemini_speaker_profile_prompt(prompt_prefix, speakers, context, profile_excerpts)
@@ -14256,9 +14316,7 @@ def _engine_setup_catalog(config: Optional[Dict[str, Any]] = None) -> List[Dict[
     )
     openai_ready = bool(
         (config.get("openai_tts_api_key") or "").strip()
-        or "api.openai.com" not in (
-            config.get("openai_tts_base_url") or DEFAULT_OPENAI_TTS_BASE_URL
-        ).lower()
+        or not is_official_openai_tts(config.get("openai_tts_base_url"))
     )
     definitions = [
         ("kokoro", "Kokoro", "local", isolated_engine_available("kokoro"), "kokoro"),
@@ -14736,7 +14794,7 @@ def health_check():
         "openai_tts_available": True,
         "openai_tts_configured": bool(
             (config.get("openai_tts_api_key") or "").strip()
-            or "api.openai.com" not in (config.get("openai_tts_base_url") or DEFAULT_OPENAI_TTS_BASE_URL).lower()
+            or not is_official_openai_tts(config.get("openai_tts_base_url"))
         ),
         "localai_tts_available": True,
         "localai_tts_configured": bool((config.get("localai_tts_model") or "").strip()),

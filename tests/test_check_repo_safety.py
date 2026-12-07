@@ -76,9 +76,10 @@ def test_detects_populated_config_secrets():
     assert any("gemini_api_key" in problem for problem in problems)
 
 
-def test_detects_anthropic_config_secret():
-    problems = SAFETY.content_problems("config.json", b'{"anthropic_api_key": "private-value"}')
-    assert any("anthropic_api_key" in problem for problem in problems)
+@pytest.mark.parametrize("key", ["anthropic_api_key", "gemini_tts_api_key"])
+def test_detects_config_secret_without_a_recognizable_key_prefix(key):
+    problems = SAFETY.content_problems("config.json", f'{{"{key}": "private-value"}}'.encode())
+    assert any(key in problem for problem in problems)
 
 
 def test_accepts_scrubbed_config():
