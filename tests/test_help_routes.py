@@ -79,6 +79,20 @@ class HelpRouteTests(unittest.TestCase):
                 )
                 self.assert_no_source_paths(article_payload)
 
+    def test_api_reference_is_searchable_and_renders_the_full_guide(self) -> None:
+        catalog = self.client.get("/api/help/catalog").get_json()
+        developers = next(category for category in catalog["categories"] if category["id"] == "developers")
+        self.assertIn("api-reference", developers["article_ids"])
+        summary = next(article for article in catalog["articles"] if article["id"] == "api-reference")
+        self.assertIn("X-TTS-Story-API-Key", summary["search_text"])
+
+        response = self.client.get("/api/help/articles/api-reference")
+        self.assertEqual(200, response.status_code)
+        html = response.get_json()["article"]["html"]
+        for marker in ('language-bash', 'language-python', '<table>', '/api/endpoints',
+                       '/api/designed-voices', '401', '/api/download/', 'integration tips'):
+            self.assertIn(marker, html)
+
     def test_alias_resolves_to_canonical_article(self) -> None:
         alias, target = next(iter(self.manifest["aliases"].items()))
         alias_response = self.client.get(f"/api/help/articles/{alias}")

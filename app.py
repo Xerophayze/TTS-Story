@@ -1,7 +1,7 @@
 """
 TTS-Story - Web-based TTS application
 """
-from flask import Flask, render_template, request, jsonify, send_file, Response, abort
+from flask import Flask, render_template, request, jsonify, send_file, Response, abort, redirect
 import base64
 import asyncio
 import webbrowser
@@ -69,6 +69,7 @@ from src.library_metadata import (
 )
 from src.library_cleanup import remove_directory_with_retries
 from src.json_storage import write_json_atomic
+from src import api_access, designed_voice_automation as voice_api
 from src.pause_markers import (
     pause_seconds_for_text,
     sanitize_display_title,
@@ -208,13 +209,15 @@ app.config['TTS_STORY_LAN_PASSWORD_HASH'] = ''
 app.config['TTS_STORY_PUBLIC_ORIGIN'] = ''
 app.register_blueprint(create_help_blueprint())
 
+NETWORK_API_PATH_PREFIXES = ('/api/', '/static/audio/', '/static/samples/')
+
 
 @app.after_request
 def _security_response_headers(response):
     response.headers.setdefault('X-Content-Type-Options', 'nosniff')
     response.headers.setdefault('X-Frame-Options', 'DENY')
     response.headers.setdefault('Referrer-Policy', 'no-referrer')
-    if request.path.startswith('/api/'):
+    if request.path.startswith(NETWORK_API_PATH_PREFIXES):
         response.headers['Cache-Control'] = 'no-store'
     return response
 
@@ -555,6 +558,8 @@ DEFAULT_CONFIG = {
     "lan_access_enabled": False,
     "lan_access_risk_acknowledged": False,
     "lan_password_hash": "",
+    api_access.MODE_SETTING: api_access.TRUSTED_NETWORK,
+    api_access.HASH_SETTING: "",
 }
 
 SECRET_CONFIG_KEYS = {
@@ -574,6 +579,7 @@ SECRET_CONFIG_KEYS = {
     "gemini_tts_api_key",
     "huggingface_token",
     "remote_engine_management_token",
+    api_access.HASH_SETTING,
 }
 
 POCKET_TTS_PRESET_VOICES = [
@@ -1586,6 +1592,20 @@ def _protect_browser_and_network_access():
     except (ValueError, UnicodeError):
         return jsonify({'success': False, 'error': 'Invalid request headers'}), 400
     return None
+
+
+@app.before_request
+def _require_network_api_access():
+    """Run after existing network, Origin, and optional Basic-auth checks."""
+    if not request.path.startswith(NETWORK_API_PATH_PREFIXES) or request.endpoint == 'network_api_session':
+        return None
+    if _network_api_is_local() or _network_api_authenticated(load_config()):
+        return None
+    response = jsonify(success=False, error='A valid TTS-Story network API key is required.',
+                       code='network_api_key_required')
+    response.status_code = 401
+    response.headers['X-TTS-Story-API-Access'] = 'key-required'
+    return response
 
 
 @app.before_request
@@ -6989,14 +7009,18 @@ def start_worker_thread():
 def load_config():
     """Load configuration from file"""
     config = DEFAULT_CONFIG.copy()
-    if os.path.exists(CONFIG_FILE):
-        try:
-            with open(CONFIG_FILE, 'r') as f:
-                data = json.load(f)
-            if isinstance(data, dict):
-                config.update({k: v for k, v in data.items() if k in DEFAULT_CONFIG})
-        except Exception as exc:
-            logger.warning(f"Failed to load config.json, using defaults: {exc}")
+    try:
+        with open(CONFIG_FILE, 'r', encoding='utf-8-sig') as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            raise ValueError('Expected a JSON object')
+        config.update({k: v for k, v in data.items() if k in DEFAULT_CONFIG})
+    except FileNotFoundError:
+        pass  # Preserve keyless defaults for a fresh installation.
+    except (OSError, ValueError) as exc:
+        # An unreadable existing policy cannot authorize remote requests.
+        config[api_access.MODE_SETTING] = api_access.KEY_REQUIRED
+        logger.warning("Cannot read config.json; network API access is locked until repaired: %s", exc)
     config['gemini_prompt_presets'] = with_directed_presets(config.get('gemini_prompt_presets'))
     return config
 
@@ -7039,13 +7063,29 @@ def save_config(config):
     merged = DEFAULT_CONFIG.copy()
     if isinstance(config, dict):
         merged.update({k: v for k, v in config.items() if k in DEFAULT_CONFIG})
-    with open(CONFIG_FILE, 'w') as f:
-        json.dump(merged, f, indent=2)
+    write_json_atomic(Path(CONFIG_FILE), merged)
+
+
+_config_edit_lock = threading.RLock()
+
+
+def _serialized_config_settings(view):
+    @wraps(view)
+    def update(*args, **kwargs):
+        with _config_edit_lock:
+            return view(*args, **kwargs)
+    return update
 
 
 @app.route('/')
 def index():
     """Main page"""
+    if not _network_api_is_local():
+        config = load_config()
+        if not _network_api_authenticated(config):
+            response = app.make_response(render_template('api-unlock.html', key_configured=api_access.key_configured(config)))
+            response.headers['Cache-Control'] = 'no-store'
+            return response
     return render_template('index.html')
 
 
@@ -7084,11 +7124,21 @@ def _save_external_voice_archives(archives: set) -> None:
 
 
 def _save_chatterbox_voice_entries(entries: List[Dict[str, Any]]) -> None:
-    CHATTERBOX_VOICE_REGISTRY.parent.mkdir(parents=True, exist_ok=True)
-    with CHATTERBOX_VOICE_REGISTRY.open("w", encoding="utf-8") as handle:
-        json.dump(entries, handle, indent=2)
+    write_json_atomic(CHATTERBOX_VOICE_REGISTRY, entries)
 
 
+_voice_registry_lock = threading.RLock()
+
+
+def _serialized_voice_registry_write(view):
+    @wraps(view)
+    def update(*args, **kwargs):
+        with _voice_registry_lock:
+            return view(*args, **kwargs)
+    return update
+
+
+@_serialized_voice_registry_write
 def _cleanup_orphaned_chatterbox_voices() -> int:
     """Remove voice entries from registry where the audio file no longer exists.
     
@@ -7119,6 +7169,7 @@ def _cleanup_orphaned_chatterbox_voices() -> int:
     return removed_count
 
 
+@_serialized_voice_registry_write
 def _auto_register_voice_prompt_files() -> int:
     """Scan data/voice_prompts/ and add registry entries for any audio files
     not already tracked in chatterbox_voices.json.
@@ -7182,7 +7233,7 @@ def _serialize_chatterbox_voice(entry: Dict[str, Any]) -> Dict[str, Any]:
             size_bytes = None
             duration_seconds = None
     transcript = _get_voice_prompt_transcript(file_path) if exists and file_path else ""
-    return {
+    serialized = {
         "id": entry.get("id"),
         "name": entry.get("name"),
         "file_name": file_name,
@@ -7201,6 +7252,9 @@ def _serialize_chatterbox_voice(entry: Dict[str, Any]) -> Dict[str, Any]:
         "archived": bool(entry.get("archived", False)),
         "source": "local",  # local voices vs external
     }
+    if voice_api.voice_metadata(entry) is not None and voice_api.voice_id(entry.get("id")):
+        serialized["voice_code"] = f'{voice_api.DESIGNED_VOICE_PREFIX}{entry["id"]}'
+    return serialized
 
 
 def _resolve_chatterbox_voice(entry_id: str, entries: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -7208,6 +7262,120 @@ def _resolve_chatterbox_voice(entry_id: str, entries: List[Dict[str, Any]]) -> O
         if entry.get("id") == entry_id:
             return entry
     return None
+
+
+_DESIGNED_VOICE_REFERENCE_ENGINES = {
+    "chatterbox_turbo_local", "voxcpm_local", "pocket_tts", "qwen3_clone",
+    "omnivoice_clone", "dots_tts", "audio8_tts", "breeze_tts_2",
+}
+
+
+def _find_designed_voice(reference, entries=None):
+    record_id = voice_api.voice_id(reference)
+    if not record_id:
+        return None
+    entries = _load_chatterbox_voice_entries() if entries is None else entries
+    return next((entry for entry in entries if voice_api.voice_metadata(entry) is not None
+                 and entry.get("id") == record_id), None)
+
+
+def _public_designed_voice(entry):
+    record_id = entry["id"]
+    code = f"{voice_api.DESIGNED_VOICE_PREFIX}{record_id}"
+    return {
+        "id": record_id, "voice_code": code, "name": entry.get("name"),
+        "engine": "qwen3_voice_design", "language": entry.get("language"),
+        "gender": entry.get("gender"), "duration_seconds": entry.get("duration_seconds"),
+        "approval_status": voice_api.voice_status(entry), "archived": bool(entry.get("archived")),
+        "sample_url": f"/api/designed-voices/{code}/sample",
+    }
+
+
+def _is_designed_voice_reference(value):
+    return isinstance(value, str) and value.startswith(voice_api.DESIGNED_VOICE_PREFIX)
+
+
+def _resolve_approved_designed_prompt(engine_name, reference):
+    if engine_name not in _DESIGNED_VOICE_REFERENCE_ENGINES:
+        raise ValueError("Designed voice codes are supported by local reference-audio engines only.")
+    entry = _find_designed_voice(reference)
+    if not entry or entry.get("archived") or voice_api.voice_status(entry) != "approved":
+        raise ValueError("Select an approved, non-archived designed voice.")
+    path = voice_api.sample_file(VOICE_PROMPT_DIR, entry)
+    if path is None:
+        raise ValueError("The designed voice audio file is unavailable.")
+    return path.name
+
+
+def _resolve_designed_voice_fields(engine_name, voice, prompt):
+    if not _is_designed_voice_reference(voice) and not _is_designed_voice_reference(prompt):
+        return voice, prompt
+    if voice and prompt and voice != prompt:
+        raise ValueError("Provide either the designed voice code or an audio prompt, not both.")
+    return "", _resolve_approved_designed_prompt(engine_name, voice or prompt)
+
+
+@app.route('/api/designed-voices', methods=['GET'])
+def list_designed_voices():
+    status = request.args.get("status", "approved")
+    if status not in {"approved", "pending", "rejected", "all"}:
+        return jsonify(success=False, error="Unknown designed voice status."), 400
+    voices = []
+    for entry in _load_chatterbox_voice_entries():
+        if voice_api.voice_metadata(entry) is None or not voice_api.voice_id(entry.get("id")):
+            continue
+        if status != "all" and voice_api.voice_status(entry) != status:
+            continue
+        if status == "approved" and (entry.get("archived") or not voice_api.sample_file(VOICE_PROMPT_DIR, entry)):
+            continue
+        voices.append(_public_designed_voice(entry))
+    return jsonify(success=True, voices=voices)
+
+
+@app.route('/api/designed-voices/<reference>', methods=['GET'])
+def get_designed_voice(reference):
+    entry = _find_designed_voice(reference)
+    if entry is None:
+        return jsonify(success=False, error="Designed voice not found.", reason="unknown_id"), 404
+    return jsonify(success=True, voice=_public_designed_voice(entry))
+
+
+@app.route('/api/designed-voices/<reference>/sample', methods=['GET'])
+@app.route('/api/custom-voices/<reference>/sample', methods=['GET'])
+def get_designed_voice_sample(reference):
+    entry = _find_designed_voice(reference)
+    if entry is None:
+        return jsonify(success=False, error="Designed voice not found.", reason="unknown_id"), 404
+    path = voice_api.sample_file(VOICE_PROMPT_DIR, entry)
+    if path is None:
+        return jsonify(success=False, error="Voice sample file is unavailable."), 404
+    return send_file(path, mimetype="audio/wav", as_attachment=False)
+
+
+@_serialized_voice_registry_write
+def _set_designed_voice_status(reference, status):
+    entries = _load_chatterbox_voice_entries()
+    entry = _find_designed_voice(reference, entries)
+    if entry is None:
+        return jsonify(success=False, error="Designed voice not found.", reason="unknown_id"), 404
+    if status == "approved" and voice_api.sample_file(VOICE_PROMPT_DIR, entry) is None:
+        return jsonify(success=False, error="Voice sample file is unavailable."), 404
+    entry["voice_design"]["approval_status"] = status
+    entry["archived"] = status == "rejected"
+    _save_chatterbox_voice_entries(entries)
+    return jsonify(success=True, voice=_public_designed_voice(entry))
+
+
+@app.route('/api/designed-voices/<reference>/approve', methods=['POST'])
+@app.route('/api/custom-voices/<reference>/approve', methods=['POST'])
+def approve_designed_voice(reference):
+    return _set_designed_voice_status(reference, "approved")
+
+
+@app.route('/api/designed-voices/<reference>/reject', methods=['POST'])
+@app.route('/api/custom-voices/<reference>/reject', methods=['POST'])
+def reject_designed_voice(reference):
+    return _set_designed_voice_status(reference, "rejected")
 
 
 @app.route('/api/voices', methods=['GET'])
@@ -8256,6 +8424,7 @@ def _generate_breeze_voice_design_preview(payload: Dict[str, Any], config: Dict[
     }
 
 
+@_serialized_voice_registry_write
 def _save_voice_design_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     name = (payload.get("name") or "").strip()
     text = (payload.get("text") or "").strip()
@@ -8557,6 +8726,7 @@ def list_chatterbox_voices():
 
 
 @app.route('/api/chatterbox-voices', methods=['POST'])
+@_serialized_voice_registry_write
 def create_chatterbox_voice():
     name = (request.form.get("name") or "").strip()
     transcript = (request.form.get("transcript") or "").strip()
@@ -8623,6 +8793,7 @@ def create_chatterbox_voice():
 
 
 @app.route('/api/chatterbox-voices/<voice_id>', methods=['PUT'])
+@_serialized_voice_registry_write
 def rename_chatterbox_voice(voice_id: str):
     data = request.get_json(silent=True) or {}
     name = (data.get("name") or "").strip()
@@ -8640,6 +8811,7 @@ def rename_chatterbox_voice(voice_id: str):
 
 
 @app.route('/api/chatterbox-voices/<voice_id>', methods=['DELETE'])
+@_serialized_voice_registry_write
 def delete_chatterbox_voice(voice_id: str):
     entries = _load_chatterbox_voice_entries()
     entry = _resolve_chatterbox_voice(voice_id, entries)
@@ -8729,6 +8901,7 @@ def export_chatterbox_voices():
 
 
 @app.route('/api/chatterbox-voices/archive', methods=['POST'])
+@_serialized_voice_registry_write
 def archive_chatterbox_voices():
     data = request.get_json(silent=True) or {}
     voice_ids = data.get("voice_ids") or []
@@ -8763,6 +8936,7 @@ def archive_chatterbox_voices():
 
 
 @app.route('/api/chatterbox-voices/batch-delete', methods=['POST'])
+@_serialized_voice_registry_write
 def batch_delete_chatterbox_voices():
     data = request.get_json(silent=True) or {}
     voice_ids = data.get("voice_ids") or []
@@ -9007,25 +9181,23 @@ def download_external_voice(voice_id: str):
         voice_prompt_file = VOICE_PROMPT_DIR / f"{short_name}.mp3"
         shutil.copy(str(local_file), str(voice_prompt_file))
         
-        # Add to chatterbox voices registry
-        entries = _load_chatterbox_voice_entries()
-        existing = next((e for e in entries if e.get("file_name") == f"{short_name}.mp3"), None)
-        if not existing:
-            # Extract display name
-            friendly_name = voice.get("FriendlyName", "")
-            name_match = re.match(r"Microsoft (\w+)", friendly_name)
-            display_name = name_match.group(1) if name_match else short_name
-            
-            new_entry = {
-                "id": str(uuid.uuid4()),
-                "name": f"{display_name} ({locale})",
-                "file_name": f"{short_name}.mp3",
-                "created_at": datetime.utcnow().isoformat(),
-                "gender": voice.get("Gender"),
-                "language": locale,
-            }
-            entries.append(new_entry)
-            _save_chatterbox_voice_entries(entries)
+        # Serialize only the registry update, not the external download.
+        with _voice_registry_lock:
+            entries = _load_chatterbox_voice_entries()
+            existing = next((e for e in entries if e.get("file_name") == f"{short_name}.mp3"), None)
+            if not existing:
+                friendly_name = voice.get("FriendlyName", "")
+                name_match = re.match(r"Microsoft (\w+)", friendly_name)
+                display_name = name_match.group(1) if name_match else short_name
+                entries.append({
+                    "id": str(uuid.uuid4()),
+                    "name": f"{display_name} ({locale})",
+                    "file_name": f"{short_name}.mp3",
+                    "created_at": datetime.utcnow().isoformat(),
+                    "gender": voice.get("Gender"),
+                    "language": locale,
+                })
+                _save_chatterbox_voice_entries(entries)
         
         return jsonify({
             "success": True,
@@ -9075,6 +9247,7 @@ def preview_external_voice(voice_id: str):
 
 
 @app.route('/api/chatterbox-voices/<voice_id>/update', methods=['PUT'])
+@_serialized_voice_registry_write
 def update_chatterbox_voice_metadata(voice_id: str):
     """Update metadata (gender, language) for a chatterbox voice."""
     data = request.get_json() or {}
@@ -9911,6 +10084,10 @@ def preview_audio():
         "breeze_tts_2",
     }
     audio_prompt_path = data.get('audio_prompt_path') or None
+    try:
+        voice, audio_prompt_path = _resolve_designed_voice_fields(engine_name, voice, audio_prompt_path)
+    except ValueError as exc:
+        return jsonify(success=False, error=str(exc)), 400
     if engine_name in _PROMPT_ENGINES and voice and not audio_prompt_path:
         audio_prompt_path = voice
         voice = ''
@@ -10036,12 +10213,17 @@ def custom_voice_detail(voice_id):
 
 
 @app.route('/api/settings', methods=['GET', 'POST'])
+@_serialized_config_settings
 def settings():
     """Get or update settings"""
     if request.method == 'GET':
         config = load_config()
+        if api_access.access_mode(config) == api_access.KEY_REQUIRED and not _network_api_settings_admin(config):
+            config = _redact_config_secrets(config)
         config["remote_engine_management_token"] = ""
         config["lan_password_hash"] = ""
+        config.pop(api_access.HASH_SETTING, None)
+        config.pop(api_access.MODE_SETTING, None)
         return jsonify({
             "success": True,
             "settings": config
@@ -10049,9 +10231,13 @@ def settings():
     else:
         try:
             new_settings = request.json or {}
+            if any(key in new_settings for key in (api_access.MODE_SETTING, api_access.HASH_SETTING)):
+                return jsonify(success=False, error="Use Network API access settings to change this policy."), 403
             if any(key in new_settings for key in ('lan_access_enabled', 'lan_access_risk_acknowledged', 'lan_password_hash')):
                 return jsonify({'success': False, 'error': 'Use the LAN access settings control to change network security.'}), 403
             current_config = load_config()
+            if api_access.access_mode(current_config) == api_access.KEY_REQUIRED and not _network_api_settings_admin(current_config):
+                return jsonify(success=False, error="Changing settings requires access from the host or a separate remote administrator token."), 403
             protected_keys = {
                 "remote_engine_management_enabled",
                 "remote_engine_management_token",
@@ -10094,6 +10280,7 @@ def settings():
 
 
 @app.route('/api/security/lan', methods=['GET', 'POST'])
+@_serialized_config_settings
 def lan_access_settings():
     """Configure LAN access locally; changes take effect only on restart."""
     config = load_config()
@@ -11363,6 +11550,11 @@ def generate_audio():
             config['acx_compliance'] = bool(requested_acx)
 
         voice_assignments = _prepare_voice_assignments(text, voice_assignments)
+        for speaker, assignment in voice_assignments.items():
+            voice, prompt = assignment.get('voice'), assignment.get('audio_prompt_path')
+            if _is_designed_voice_reference(voice) or _is_designed_voice_reference(prompt):
+                voice, prompt = _resolve_designed_voice_fields(active_engine, voice, prompt)
+                voice_assignments[speaker] = {**assignment, 'voice': voice, 'audio_prompt_path': prompt}
 
         _validate_voice_assignments_for_engine(
             active_engine,
@@ -14492,6 +14684,22 @@ def system_status():
     return jsonify({"success": True, "instance_id": SERVER_INSTANCE_ID})
 
 
+@app.route('/api/endpoints', methods=['GET'])
+def list_api_endpoints():
+    """Discover routes in this build without describing them as stable contracts."""
+    endpoints = [
+        {'path': rule.rule, 'methods': sorted(rule.methods - {'HEAD', 'OPTIONS'})}
+        for rule in app.url_map.iter_rules() if rule.rule.startswith('/api/')
+    ]
+    endpoints.sort(key=lambda entry: (entry['path'], entry['methods']))
+    return jsonify(success=True, endpoints=endpoints, guide_url='/api/developer/guide')
+
+
+@app.route('/api/developer/guide', methods=['GET'])
+def api_developer_guide():
+    return send_file(Path(app.root_path) / 'docs' / 'help' / 'developers' / 'api-reference.md', mimetype='text/plain')
+
+
 @app.route('/healthz', methods=['GET'])
 def container_health():
     if not app.config['TTS_STORY_CONTAINER_MODE'] or not _is_direct_loopback_request():
@@ -14555,11 +14763,97 @@ def _engine_management_request_allowed(config: Optional[Dict[str, Any]] = None, 
     if _is_local_management_request() or (allow_container_browser and _is_container_engine_browser_request()):
         return True
     config = config or load_config()
+    return _remote_engine_token_matches(config)
+
+
+def _remote_engine_token_matches(config):
     if not bool(config.get("remote_engine_management_enabled", False)):
         return False
     expected = str(config.get("remote_engine_management_token") or "").strip()
     supplied = str(request.headers.get("X-TTS-Story-Admin-Token") or "").strip()
-    return bool(expected and supplied and hmac.compare_digest(expected, supplied))
+    return bool(expected and supplied and hmac.compare_digest(expected.encode('utf-8'), supplied.encode('utf-8')))
+
+
+def _network_api_is_local():
+    """Trust direct loopback and the explicitly enabled loopback-only Compose bridge."""
+    if urlsplit('//' + request.host).hostname not in {'localhost', '127.0.0.1', '::1'}:
+        return False
+    if any(request.headers.get(name) for name in ('Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host', 'X-Real-IP')):
+        return False
+    if _is_direct_loopback_request():
+        return True
+    gateway = app.config['TTS_STORY_CONTAINER_ADMIN_GATEWAY']
+    return bool(app.config['TTS_STORY_CONTAINER_MODE'] and gateway and request.remote_addr == gateway
+                and not app.config['TTS_STORY_PUBLIC_ORIGIN'])
+
+
+def _network_api_authenticated(config):
+    return (api_access.access_mode(config) == api_access.TRUSTED_NETWORK
+            or api_access.verify_key(config, request.headers.get(api_access.KEY_HEADER))
+            or api_access.verify_browser_session(config, request.cookies.get(api_access.COOKIE_NAME)))
+
+
+def _network_api_settings_admin(config):
+    return (_is_local_management_request() and _network_api_is_local()
+            or _is_container_engine_browser_request() or _remote_engine_token_matches(config))
+
+
+@app.route('/api/access/session', methods=['GET', 'POST', 'DELETE'])
+def network_api_session():
+    """Unlock the app in a browser without exposing its key to JavaScript."""
+    config = load_config()
+    if request.method in {'GET', 'HEAD'}:
+        return jsonify(success=True, authenticated=_network_api_is_local() or _network_api_authenticated(config))
+    if request.method == 'DELETE':
+        response = jsonify(success=True)
+        response.delete_cookie(api_access.COOKIE_NAME, path='/')
+        return response
+
+    form = request.mimetype == 'application/x-www-form-urlencoded'
+    supplied = request.form.get('api_key') if form else request.headers.get(api_access.KEY_HEADER)
+    if not api_access.verify_key(config, supplied):
+        if form:
+            return render_template('api-unlock.html', key_configured=api_access.key_configured(config),
+                                   error='That API key was not accepted.'), 401
+        return jsonify(success=False, error='A valid TTS-Story network API key is required.'), 401
+
+    response = redirect('/', code=303) if form else jsonify(success=True)
+    secure = request.is_secure or urlsplit(app.config['TTS_STORY_PUBLIC_ORIGIN']).scheme == 'https'
+    response.set_cookie(api_access.COOKIE_NAME, api_access.issue_browser_session(config),
+                        max_age=api_access.SESSION_SECONDS, httponly=True, secure=secure, samesite='Strict', path='/')
+    return response
+
+
+@app.route('/api/security/network-api', methods=['POST'])
+@_serialized_config_settings
+def network_api_settings():
+    config = load_config()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(success=False, error='Send a JSON object.'), 400
+    action = data.get('action', 'status')
+    can_manage = _network_api_settings_admin(config)
+    result = dict(success=True, mode=api_access.access_mode(config),
+                  key_configured=api_access.key_configured(config), can_manage=can_manage)
+    if action == 'status':
+        return jsonify(**result)
+    if not can_manage:
+        return _engine_management_denied('Network API configuration')
+    if action == 'rotate_key':
+        key, digest = api_access.issue_key()
+        config[api_access.HASH_SETTING] = digest
+        save_config(config)
+        return jsonify(**dict(result, api_key=key, key_configured=True))
+    if action == 'save_mode':
+        mode = data.get('mode')
+        if not isinstance(mode, str) or mode not in api_access.ACCESS_MODES:
+            return jsonify(success=False, error='Choose a supported API access mode.'), 400
+        if mode == api_access.KEY_REQUIRED and not api_access.key_configured(config):
+            return jsonify(success=False, error='Generate and copy an API key before requiring it.'), 400
+        config[api_access.MODE_SETTING] = mode
+        save_config(config)
+        return jsonify(**dict(result, mode=mode))
+    return jsonify(success=False, error='Unknown Network API settings action.'), 400
 
 
 def _engine_management_denied(action: str):
@@ -14998,6 +15292,7 @@ def breeze_voice_design_task_delete(task_id: str):
 
 @app.route('/api/voice-design/candidates/approve', methods=['POST'])
 @app.route('/api/qwen3/voice-design/candidates/approve', methods=['POST'])
+@_serialized_voice_registry_write
 def qwen3_voice_design_approve_candidate():
     payload = request.get_json(silent=True) or {}
     selected_id = (payload.get("selected_id") or "").strip()

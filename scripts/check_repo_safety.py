@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath
 
 SECRET_CONFIG_KEYS = {
     "lan_password_hash",
+    "network_api_key_hash",
     "anthropic_api_key",
     "breeze_api_key",
     "atlas_cloud_api_key",
@@ -88,6 +89,7 @@ ALLOWED_PREFIX_EXCEPTIONS = {
 }
 
 SECRET_PATTERNS = {
+    "TTS-Story network API key": re.compile(rb"tts_api_[A-Za-z0-9_-]{43}"),
     "private key": re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
     "GitHub token": re.compile(rb"(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{40,255})"),
     "Google API key": re.compile(rb"AIza[0-9A-Za-z_-]{35}"),

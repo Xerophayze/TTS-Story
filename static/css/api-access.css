@@ -1,0 +1,33 @@
+.api-unlock {
+    min-height: 100vh;
+    display: grid;
+    place-content: center;
+    padding: 1rem;
+}
+
+.api-unlock-card {
+    max-width: 32rem;
+    padding: clamp(1rem, 5vw, 2rem);
+    border: 1px solid var(--st-border, #3d3d49);
+    border-radius: 0.8rem;
+    background: var(--st-panel, #24232c);
+}
+
+.api-unlock-card p { margin: 1rem 0; }
+.api-unlock-card input { width: 100%; }
+
+.network-api-expired {
+    position: fixed;
+    inset: auto 1rem 1rem;
+    z-index: 10000;
+    width: min(38rem, calc(100% - 2rem));
+    margin-inline: auto;
+    padding: 0.8rem 1rem;
+    color: #17140c;
+    background: #ffcf75;
+    border-radius: 0.5rem;
+    box-shadow: 0 0.4rem 1.4rem #0006;
+}
+.network-api-expired[hidden] { display: none; }
+.network-api-expired a { color: inherit; font-weight: 700; }
+#network-api-key-output[hidden] { display: none; }

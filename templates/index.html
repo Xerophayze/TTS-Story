@@ -15,8 +15,12 @@
     <link rel="stylesheet" href="/static/css/studio-voices.css?v=1">
     <link rel="stylesheet" href="/static/css/studio-settings.css?v=1">
     <link rel="stylesheet" href="/static/css/tutorial.css?v=5">
+    <link rel="stylesheet" href="/static/css/api-access.css?v=1">
 </head>
 <body>
+    <div class="network-api-expired" id="network-api-expired" role="alert" hidden>
+        Network API access is locked. <a href="/" target="_blank" rel="noopener noreferrer">Unlock TTS-Story in a new tab</a>, then retry your action here.
+    </div>
     <div class="app-shell">
         <aside class="app-sidebar">
             <div class="app-brand">TTS-Story</div>
@@ -2306,6 +2310,37 @@
                                 <div class="settings-card-actions engine-setup-status"><button type="button" class="btn btn-ghost" id="lan-access-save">Save network access</button><button type="button" class="btn btn-ghost" id="lan-access-restart">Restart TTS-Story</button><span id="lan-access-status" role="status" aria-live="polite" class="help-text engine-setup-status-text"></span></div>
                                 </fieldset>
                             </div>
+                            <div class="settings-card" id="network-api-card">
+                                <div class="settings-card-head"><h4 class="settings-card-title">Network API access</h4></div>
+                                <p>Control how browsers and scripts on the network authenticate to TTS-Story. This does not turn on network access or grant administrator privileges.</p>
+                                <div class="settings-card-actions">
+                                    <button type="button" class="btn btn-ghost" data-help-id="api-reference">API Reference</button>
+                                    <a class="btn btn-ghost" href="/api/endpoints" target="_blank" rel="noopener noreferrer">Endpoint list (JSON)</a>
+                                </div>
+                                <fieldset id="network-api-controls" aria-label="Network API access controls" disabled>
+                                    <div class="form-group">
+                                        <label for="network-api-mode">API access mode</label>
+                                        <select id="network-api-mode">
+                                            <option value="trusted_network">No API key (trusted network)</option>
+                                            <option value="key_required">Require a network API key</option>
+                                        </select>
+                                        <small>Direct access on the host is unaffected. Existing LAN passwords and remote administrator tokens are still required when configured.</small>
+                                    </div>
+                                    <div class="settings-card-actions">
+                                        <button type="button" class="btn btn-ghost" id="network-api-save">Save access mode</button>
+                                        <button type="button" class="btn btn-ghost" id="network-api-rotate">Generate API key</button>
+                                    </div>
+                                    <div class="form-group" id="network-api-key-output" hidden>
+                                        <label for="network-api-new-key">Copy this key now. It will not be shown again.</label>
+                                        <div class="settings-input-row">
+                                            <input type="text" id="network-api-new-key" readonly autocomplete="off" spellcheck="false">
+                                            <button type="button" class="btn btn-ghost" id="network-api-hide-key">Hide</button>
+                                        </div>
+                                        <small>Send this in the <code>X-TTS-Story-API-Key</code> header from your script. Use HTTPS for remote access.</small>
+                                    </div>
+                                </fieldset>
+                                <p id="network-api-status" class="help-text" role="status" aria-live="polite"></p>
+                            </div>
                             <label class="toggle-card" for="remote-engine-management-enabled">
                                 <span class="toggle-card-text"><span class="toggle-card-title">Allow authenticated remote engine management</span><span class="toggle-card-desc">Must first be enabled from localhost or in the local config file.</span></span>
                                 <input type="checkbox" class="switch" id="remote-engine-management-enabled">
@@ -3311,6 +3346,7 @@
         </div>
     </div>
 
+    <script src="/static/js/api-access.js?v=1"></script>
     <script src="/static/js/help.js?v=4"></script>
     <script src="/static/js/localai-models.js?v=1"></script>
     <script src="/static/js/main.js?v=104"></script>
@@ -3319,7 +3355,7 @@
     <script src="/static/js/queue.js?v=9"></script>
 <script src="/static/js/library.js?v=67"></script>
 <script src="/static/js/voice-manager.js?v=20"></script>
-<script src="/static/js/settings.js?v=43"></script>
+<script src="/static/js/settings.js?v=44"></script>
     <script src="/static/js/tutorial.js?v=10"></script>
     <script src="/static/js/studio.js?v=1"></script>
     <script src="/static/js/manuscript-view.js?v=1"></script>

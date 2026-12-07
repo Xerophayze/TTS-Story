@@ -15,3 +15,9 @@ For unattended deployments, explicitly set `TTS_STORY_LAN=1` and `TTS_STORY_ACKN
 Loopback binding and browser-origin checks are defense in depth, not protection against malicious software or users already controlling the local machine. A reverse proxy should authenticate all routes, not only the engine-management endpoints.
 
 For Docker, the host port is restricted separately by Compose. Keep the default loopback mapping or use an authenticated HTTPS proxy as described in the [Docker guide](docs/docker.md#security-and-operations).
+
+### Network API key enforcement
+
+Under **Settings → Network & remote admin → Network API access**, you can keep keyless API access on a trusted network or require an API key for network requests. In key-required mode, one shared key covers API calls and generated audio. Browsers can unlock a session; scripts send `X-TTS-Story-API-Key` on each call. The key is shown once, and rotation revokes the old key and its browser sessions. Changing the mode does not enable LAN access or replace the LAN password or administrator token. See the [API Reference](docs/help/developers/api-reference.md) for setup and examples.
+
+For reverse proxies, preserve the external `Host`, configure the exact `TTS_STORY_PUBLIC_ORIGIN`, and send forwarding metadata that identifies proxied requests. Do not rewrite remote requests to look like direct loopback traffic. Keep Docker's trusted local engine administration option only for the default loopback-only host publish; disable `TTS_STORY_CONTAINER_LOCAL_ENGINE_ADMIN` for custom network-facing deployments. An API key is not a substitute for HTTPS, firewall controls, or proxy authentication.

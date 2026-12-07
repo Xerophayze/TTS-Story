@@ -1418,6 +1418,49 @@ async function saveLanAccessSettings() {
     }
 }
 
+async function updateNetworkApiSettings(action = 'status') {
+    const controls = document.getElementById('network-api-controls');
+    if (!controls) return;
+    const mode = document.getElementById('network-api-mode');
+    const status = document.getElementById('network-api-status');
+    const rotate = document.getElementById('network-api-rotate');
+    const keyOutput = document.getElementById('network-api-key-output');
+    const key = document.getElementById('network-api-new-key');
+    const wasDisabled = controls.disabled;
+    if (action === 'rotate_key' && controls.dataset.keyConfigured === 'true'
+        && !window.confirm('Replace the API key? Existing API clients and browser unlock sessions will stop working until they use the new key.')) return;
+    if (action === 'save_mode' && mode.value === 'trusted_network'
+        && controls.dataset.mode !== mode.value
+        && !window.confirm('Allow API access without a key for clients already permitted by your network settings?')) return;
+    controls.disabled = true;
+    status.textContent = 'Checking network API access…';
+    try {
+        const response = await fetch('/api/security/network-api', {
+            method: 'POST', headers: engineManagementHeaders({json: true}),
+            body: JSON.stringify({action, mode: mode.value}), cache: 'no-store',
+        });
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error(data.error || 'Unable to update network API access.');
+        mode.value = data.mode;
+        controls.dataset.mode = data.mode;
+        controls.dataset.keyConfigured = String(data.key_configured);
+        controls.disabled = !data.can_manage;
+        rotate.textContent = data.key_configured ? 'Rotate API key' : 'Generate API key';
+        const description = data.mode === 'key_required' ? 'Network clients must provide an API key.' : 'Allowed network clients do not need an API key.';
+        status.textContent = data.can_manage ? `${action === 'save_mode' ? 'Saved. ' : ''}${description}`
+            : `${description} Manage this setting on the computer running TTS-Story.`;
+        if (data.api_key) {
+            key.value = data.api_key;
+            keyOutput.hidden = false;
+            key.select();
+            status.textContent += ' New key generated; copy it before closing Settings.';
+        }
+    } catch (error) {
+        controls.disabled = wasDisabled;
+        status.textContent = error.message || 'Unable to update network API access.';
+    }
+}
+
 // Setup event listeners
 function setupSettingsListeners() {
     // Speed slider
@@ -1435,6 +1478,14 @@ function setupSettingsListeners() {
     document.getElementById('lan-access-save')?.addEventListener('click', saveLanAccessSettings);
     document.getElementById('lan-access-restart')?.addEventListener('click', event => restartTtsStoryBackend(event.currentTarget));
     loadLanAccessSettings();
+    document.getElementById('network-api-save')?.addEventListener('click', () => updateNetworkApiSettings('save_mode'));
+    document.getElementById('network-api-rotate')?.addEventListener('click', () => updateNetworkApiSettings('rotate_key'));
+    document.getElementById('network-api-hide-key')?.addEventListener('click', () => {
+        document.getElementById('network-api-new-key').value = '';
+        document.getElementById('network-api-key-output').hidden = true;
+    });
+    document.getElementById('remote-engine-management-token')?.addEventListener('change', () => updateNetworkApiSettings());
+    updateNetworkApiSettings();
 
     document.getElementById('generate-remote-engine-management-token')?.addEventListener('click', () => {
         const bytes = new Uint8Array(32);

@@ -1,7 +1,7 @@
 {
   "title": "TTS-Story User Guide",
   "subtitle": "From first launch to a finished, reviewed audiobook",
-  "version": "2026.10.29.1",
+  "version": "2026.12.07.1",
   "categories": [
     {
       "id": "start-here",
@@ -113,6 +113,12 @@
         "performance-tuning",
         "data-storage"
       ]
+    },
+    {
+      "id": "developers",
+      "title": "Developers",
+      "description": "Connect scripts and applications to TTS-Story, authenticate, and integrate with the API.",
+      "article_ids": ["api-reference"]
     },
     {
       "id": "troubleshooting",
@@ -572,7 +578,7 @@
       "title": "Settings Reference",
       "summary": "Understand the Settings sections, the Engines list, save behavior, and when per-job choices override settings.",
       "keywords": ["settings", "default engine", "save", "reset", "configuration", "general", "engines", "text prep", "remote admin", "save settings", "reset to defaults"],
-      "related": ["settings-audio", "engine-overview", "data-storage"]
+      "related": ["settings-audio", "engine-overview", "data-storage", "api-reference"]
     },
     {
       "id": "engine-management",
@@ -607,6 +613,14 @@
       "related": ["online-services", "projects", "report-an-issue"]
     },
 
+    {
+      "id": "api-reference",
+      "file": "developers/api-reference.md",
+      "title": "API Reference",
+      "summary": "Authenticate scripts and apps, discover endpoints, prepare text, cast voices, generate narration, and download finished audio.",
+      "keywords": ["developer API", "REST", "API key", "authentication", "LAN", "network", "curl", "Python", "endpoint", "automation", "Qwen", "web integration"],
+      "related": ["settings", "engine-management", "job-queue", "voice-creation", "audiobook-exports"]
+    },
     {
       "id": "troubleshooting-overview",
       "file": "troubleshooting/overview.md",

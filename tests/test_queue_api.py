@@ -361,6 +361,19 @@ def test_generate_keeps_the_submitted_project_title_for_the_queue(submit_without
     assert jobs[titled]["estimated_total_chunks"] >= 1
 
 
+def test_generate_resolves_an_approved_designed_voice(submit_without_worker, monkeypatch, tmp_path):
+    sample = tmp_path / 'cast.wav'
+    sample.write_bytes(b'fixture only; no audio engine started')
+    monkeypatch.setattr(app_module, 'VOICE_PROMPT_DIR', tmp_path)
+    monkeypatch.setattr(app_module, '_load_chatterbox_voice_entries', lambda: [{
+        'id': 'approved-cast', 'file_name': sample.name,
+        'voice_design': {'engine': 'qwen3_voice_design', 'approval_status': 'approved'},
+    }])
+    job_id = submit_without_worker(text='[narrator]Test line.[/narrator]', tts_engine='qwen3_clone',
+                                   voice_assignments={'narrator': {'voice': 'designed_approved-cast'}})
+    assert app_module.jobs[job_id]['voice_assignments']['narrator']['audio_prompt_path'] == sample.name
+
+
 def test_renaming_a_production_in_the_library_refreshes_its_queue_title(queue_state, tmp_path, monkeypatch):
     state, _ = queue_state
     monkeypatch.setattr(app_module, "OUTPUT_DIR", tmp_path)

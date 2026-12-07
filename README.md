@@ -2,7 +2,7 @@
 
 Turn a manuscript into a multi-voice audiobook. Cast speakers, direct their delivery, repair individual lines, and export chapters or a complete book. Run synthesis on your own CPU or GPU, or connect to a self-hosted or cloud engine.
 
-[Install TTS-Story](#installation) · [Generate your first audio](docs/help/start-here/quick-start.md) · [Compare engines](docs/help/engines/overview.md)
+[Install TTS-Story](#installation) · [Generate your first audio](docs/help/start-here/quick-start.md) · [Compare engines](docs/help/engines/overview.md) · [API Reference](docs/help/developers/api-reference.md)
 
 **Optional Docker install:** [Pull the prebuilt CPU image](docs/docker.md#published-images) (`ghcr.io/xerophayze/tts-story:0.2.0`) or [build from source](docs/docker.md#building-locally). Docker keeps its own data volumes, separate from your native install. Use the [NVIDIA overlay](docs/docker.md#experimental-nvidia-build) for local CUDA synthesis.
 
@@ -10,6 +10,7 @@ TTS-Story is a web-based, multi-voice text-to-speech application for creating na
 
 ## Recent updates
 
+- **Developer API:** Optional key enforcement for network clients, endpoint discovery, and an approve/reject and audition workflow for Qwen-designed voices, based on [PR #50](https://github.com/Xerophayze/TTS-Story/pull/50).
 - **Cloud voice catalogs:** Check models and voices in Settings for ElevenLabs, Gemini TTS, and OpenAI without generating audio. Live checks covered ElevenLabs Multilingual v2 and v4, both Gemini 3.8 TTS models, and OpenAI Speech and experimental [Realtime narration](docs/help/engines/openai-tts.md). OpenAI's hosted legacy speech models retire January 6, 2027.
 - **Hosted Kokoro fixes:** Replicate uses its own voice list in Generate and Library, and Quick Test now returns playable audio. Local voices and blends are unchanged.
 - **[Docker engine setup](docs/docker.md#install-local-engines-from-settings):** Install engines from the local Docker UI, keep runtimes across container upgrades, and see a notice before first-use model downloads. CPU and NVIDIA CUDA synthesis were verified. Thanks to [shopsD](https://github.com/shopsD) for the original [Docker contribution](https://github.com/Xerophayze/TTS-Story/pull/46).
@@ -206,11 +207,13 @@ Test one representative chapter before starting a full book; the first preview c
 
 Open the **Help** tab inside TTS-Story for searchable, screenshot-guided instructions. The **?** buttons beside interface controls open the relevant article directly. The same documentation is available under [`docs/help`](docs/help).
 
+Integrating with TTS-Story? The [API Reference (`docs/help/developers/api-reference.md`)](docs/help/developers/api-reference.md) covers network authentication, curl and Python examples, and endpoints for text prep, voices, generation, and downloads. The same reference is available in **Help Center → Developers → API Reference**.
+
 [First-run checklist](docs/help/start-here/first-run.md) · [Troubleshooting checklist](docs/help/troubleshooting/overview.md) · [Prepare an issue report](docs/help/troubleshooting/report-an-issue.md)
 
 ## Local Settings and Privacy
 
-Settings and API keys are saved locally in `config.json`. The file is excluded from Git so personal settings do not block updates, but its contents are plain text. Never commit it, share it, or attach it to a public issue.
+Settings and provider API keys are saved locally in `config.json`; the network API key is stored as a hash. The file is excluded from Git. Never commit it, share it, or attach it to a public issue.
 
 Local engines keep manuscript text and synthesis on the computer after required downloads. Cloud TTS providers receive the text they synthesize, and cloud cloning services may also receive reference audio. Cloud LLM providers receive the portions sent through Prep Text.
 
