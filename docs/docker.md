@@ -12,6 +12,8 @@ Save the [release Compose file](https://raw.githubusercontent.com/Xerophayze/TTS
 TTS_STORY_IMAGE=ghcr.io/xerophayze/tts-story:0.2.0
 ```
 
+Keep `:0.2.0` to pin this release, or use `ghcr.io/xerophayze/tts-story:latest` to follow stable CPU releases as they are promoted. Docker Compose does not update a running container automatically: pull and recreate it with the commands below. The NVIDIA overlay still builds from source.
+
 Then run these commands from that folder:
 
 ```sh
@@ -20,6 +22,8 @@ docker compose up -d --no-build --wait
 ```
 
 Open <http://127.0.0.1:5001>. The image has Linux FFmpeg built in. Local engine installations and model downloads are separate and persist in Docker volumes.
+
+Maintainers: in the `docker-publish` Actions workflow, enter a stable version and select **Build and publish a versioned CPU image** plus **Point latest at this stable release** when publishing a new stable image. To promote an already published image without rebuilding it, select only the `latest` option. Leave it off for prereleases or when publishing an older version.
 
 ## Building locally
 

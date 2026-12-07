@@ -35,11 +35,16 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing source tag without the v prefix (required to publish)"
+        description: "Release version without the v prefix (required to publish or promote)"
         required: false
         type: string
       publish_docker:
-        description: "Publish docker images"
+        description: "Build and publish a versioned CPU image"
+        required: true
+        type: boolean
+        default: false
+      promote_latest:
+        description: "Point latest at this stable release (omit publish_docker to reuse its existing image)"
         required: true
         type: boolean
         default: false
@@ -49,6 +54,7 @@ permissions:
 
 jobs:
   smoke:
+    if: github.event_name != 'workflow_dispatch' || inputs.publish_docker || !inputs.promote_latest
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -59,9 +65,14 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.publish_docker
         env:
           VERSION_TAG: ${{ inputs.tag }}
+          PROMOTE_LATEST: ${{ inputs.promote_latest }}
         run: |
           if [[ ! "$VERSION_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9][a-zA-Z0-9.-]*)?$ ]]; then
             echo 'Publishing requires a valid version tag (for example, 0.2.0).' >&2
+            exit 1
+          fi
+          if [[ "$PROMOTE_LATEST" == 'true' && ! "$VERSION_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'Only a stable release version can be tagged latest.' >&2
             exit 1
           fi
       - uses: actions/checkout@v7
@@ -130,6 +141,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build Docker image
+        id: build
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -140,3 +152,42 @@ jobs:
           tags: ${{ steps.tags.outputs.tags }}
           provenance: mode=max
           sbom: true
+
+      - name: Promote the published stable release to latest
+        if: inputs.promote_latest
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          IMAGE_NAME="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker buildx imagetools create --prefer-index=false --tag "${IMAGE_NAME}:latest" "${IMAGE_NAME}@${IMAGE_DIGEST}"
+
+  promote:
+    if: github.event_name == 'workflow_dispatch' && inputs.promote_latest && !inputs.publish_docker
+    name: Add latest to an existing CPU image without rebuilding
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      packages: write
+    steps:
+      - name: Validate stable release version
+        env:
+          VERSION_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ ! "$VERSION_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'Promotion requires a stable release version (for example, 0.2.0).' >&2
+            exit 1
+          fi
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Retag the versioned manifest
+        env:
+          VERSION_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          IMAGE_NAME="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker buildx imagetools create --prefer-index=false --tag "${IMAGE_NAME}:latest" "${IMAGE_NAME}:${VERSION_TAG}"
