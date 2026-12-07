@@ -2,6 +2,25 @@
 
 Docker is an optional, experimental Linux x86-64 deployment for TTS-Story. The base image connects to cloud or self-hosted providers; the optional overlays add a local KittenTTS CPU engine or a CUDA runtime. It is separate from the Windows, Linux/macOS and Pinokio installers. The Compose service has its own data volumes and uses host port **5001**, leaving the native app's port 5000 alone. Use a current Docker Engine (28 or later, or current Docker Desktop) and Compose v2.
 
+## Published images
+
+The public [v0.2.0 release](https://github.com/Xerophayze/TTS-Story/releases/tag/v0.2.0) ships a prebuilt Linux x86-64 CPU image. It does not require a GitHub sign-in, a source checkout, or a local build. Use the [NVIDIA overlay](#experimental-nvidia-build) if you want local CUDA synthesis.
+
+Save the [release Compose file](https://raw.githubusercontent.com/Xerophayze/TTS-Story/v0.2.0/compose.yaml) as `compose.yaml`. In the same folder, add this line to `.env`:
+
+```dotenv
+TTS_STORY_IMAGE=ghcr.io/xerophayze/tts-story:0.2.0
+```
+
+Then run these commands from that folder:
+
+```sh
+docker compose pull
+docker compose up -d --no-build --wait
+```
+
+Open <http://127.0.0.1:5001>. The image has Linux FFmpeg built in. Local engine installations and model downloads are separate and persist in Docker volumes.
+
 ## Building locally
 
 From the repository root:
@@ -14,15 +33,6 @@ docker compose ps
 Open <http://127.0.0.1:5001>. Set `TTS_STORY_PORT` in your environment or a local `.env` file if you need another host port. Configure a provider under **Settings → Engine Settings**. From the container, `localhost` refers to the container itself, not a provider on the host. On Docker Desktop, use `host.docker.internal` for a provider on the host if the provider listens on an address reachable from Docker. For another container on the same trusted network, use its service name.
 
 The images install Linux FFmpeg from the base Debian distribution at build time. No separate FFmpeg download is needed, and Windows executables from a native installation are excluded from Docker builds.
-
-## Published images
-
-The GitHub Actions workflow can publish a CPU image to GHCR from a version tag. Until a container tag is published, use the local build above. To use a published image, set `TTS_STORY_IMAGE=ghcr.io/xerophayze/tts-story:<published-tag>` in `.env`, then run:
-
-```sh
-docker compose pull
-docker compose up -d --no-build --wait
-```
 
 ## Experimental NVIDIA build
 

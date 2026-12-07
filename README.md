@@ -4,7 +4,7 @@ Turn a manuscript into a multi-voice audiobook. Cast speakers, direct their deli
 
 [Install TTS-Story](#installation) · [Generate your first audio](docs/help/start-here/quick-start.md) · [Compare engines](docs/help/engines/overview.md)
 
-**Optional Docker install:** Use the [Docker guide](docs/docker.md) to run TTS-Story in a separate Linux x86-64 container with its own data volumes. Install engines from Settings and use the NVIDIA overlay for CUDA.
+**Optional Docker install:** [Pull the prebuilt CPU image](docs/docker.md#published-images) (`ghcr.io/xerophayze/tts-story:0.2.0`) or [build from source](docs/docker.md#building-locally). Docker keeps its own data volumes, separate from your native install. Use the [NVIDIA overlay](docs/docker.md#experimental-nvidia-build) for local CUDA synthesis.
 
 TTS-Story is a web-based, multi-voice text-to-speech application for creating narrated stories and audiobooks. It supports local CPU and GPU models, hosted speech providers, speaker tagging, voice cloning, optional LLM-assisted text preparation, chapter collections, chunk-level repair, and MP3/M4B export workflows.
 
