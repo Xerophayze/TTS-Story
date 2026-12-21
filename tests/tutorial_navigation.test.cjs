@@ -154,6 +154,8 @@ test('review tour expands the production and opens review controls after asynchr
     const production = element(); production.querySelector = selector => selector === '.library-item-toggle' ? toggle : selector === '.library-chapter-review' ? reviewButton : null;
     const speakerToggle = element(); speakerToggle.click = () => {speakerOpen = true;};
     const speaker = element(); speaker.getAttribute = () => String(speakerOpen); speaker.querySelector = () => speakerToggle;
+    const scrollPositions = [];
+    speaker.scrollIntoView = options => scrollPositions.push(options.block);
     const chapter = element(); chapter.getAttribute = () => String(chapterOpen); chapter.click = () => {chapterOpen = true;};
     const edit = element(); edit.getAttribute = () => String(chunkOpen); edit.click = () => {chunkOpen = true;};
     const panel = element(); panel.classList = {contains: () => !panelOpen}; panel.closest = () => panelOpen ? production : null;
@@ -161,7 +163,9 @@ test('review tour expands the production and opens review controls after asynchr
     const body = element(), tab = element(); tab.classList = {contains: () => true};
     const doc = {readyState:'complete', createElement:element, addEventListener(){}, body:{append:(...nodes) => {card=nodes[2];}},
         getElementById: id => ({'chunk-review-modal':panel, 'chunk-review-modal-body':body})[id] || null,
-        querySelector: selector => selector.startsWith('.tab-button') ? tab : selector === '#library-items .library-item' ? production : null};
+        querySelector: selector => selector.startsWith('.tab-button') ? tab
+            : selector === '#library-items .library-item' ? production
+            : selector === '.bulk-speaker-summary' && loaded ? speaker : null};
     const context = {document:doc, window:{addEventListener(){}}, localStorage:{getItem:()=>'{"tour":"review","step":0}', setItem(){}, removeItem(){}},
         MutationObserver: class { constructor(cb) {reviewObserver=cb;} observe(){} }, requestAnimationFrame:fn=>fn(), innerWidth:1200, innerHeight:800};
     vm.runInNewContext(fs.readFileSync('static/js/tutorial.js','utf8'), context);
@@ -169,8 +173,13 @@ test('review tour expands the production and opens review controls after asynchr
     next.click(); assert.equal(expanded, true);
     next.click(); next.click(); assert.equal(reviewClicks, 1);
     next.click(); assert.equal(speakerOpen, false);
+    context.window.matchMedia = () => ({matches: true});
     loaded = true; reviewObserver(); assert.equal(speakerOpen, true);
-    next.click(); next.click();
+    assert.equal(scrollPositions.at(-1), 'start', 'newly loaded speaker clears the mobile tour card');
+    context.window.matchMedia = () => ({matches: false});
+    next.click();
+    assert.equal(scrollPositions.at(-1), 'nearest', 'desktop keeps the nearest visible control');
+    next.click();
     assert.equal(chapterOpen, true); assert.equal(chunkOpen, true);
     assert.equal(reviewClicks, 1);
 });

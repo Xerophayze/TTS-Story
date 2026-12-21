@@ -149,6 +149,12 @@
         card.style.right = r.left > innerWidth / 2 ? 'auto' : '24px';
         card.style.left = r.left > innerWidth / 2 ? '24px' : 'auto';
     }
+    function revealTarget(step) {
+        // A tall panel can straddle the scroller and the floating tour card.
+        // Keep its first controls in view, including after asynchronous expansion.
+        const compactReview = step.reviewAction && window.matchMedia?.('(max-width: 1179px)').matches;
+        target?.scrollIntoView({ block: compactReview ? 'start' : 'nearest', inline: 'nearest' });
+    }
     function updateTarget() {
         const step = steps[index];
         const oldTarget = target;
@@ -160,7 +166,7 @@
             else if (reviewProduction && !['find', 'expand', 'export'].includes(step.reviewAction) && !reviewProduction.querySelector('.library-chapter-review')) card.querySelector('p').textContent = 'This production has no chunk review available. Search for a production with saved chunks and restart this tour.';
             else if (review?.querySelector('.chunk-review-error, .chunk-review-empty')) card.querySelector('p').textContent = 'The review could not load chunks for this production. Choose another production with saved chunks and restart the tour.';
             else card.querySelector('p').textContent = step.text;
-            if (target && target !== oldTarget) target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            if (target && target !== oldTarget) revealTarget(step);
         }
         if (step.library) {
             const found = !!document.querySelector(step.target);
@@ -214,7 +220,7 @@
         card.querySelector('[data-tutorial-back]').disabled = index === 0;
         card.querySelector('[data-tutorial-next]').textContent = index === steps.length - 1 ? 'Finish' : 'Next';
         safeStore(index);
-        target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        revealTarget(step);
         requestAnimationFrame(updateTarget);
         if ((step.library || step.refreshLibrary) && typeof loadLibrary === 'function') loadLibrary();
     }
