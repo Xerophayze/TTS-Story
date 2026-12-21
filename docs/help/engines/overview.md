@@ -16,13 +16,13 @@ Ready local engines can be removed from the same panel. **Remove engine** remove
 | Kokoro Replicate | Cloud | Provider's Kokoro voices | Kokoro without local inference | Replicate token, network, and usage cost |
 | Chatterbox Turbo | Local CUDA recommended | Default voice or reference clone | Expressive English and supported non-verbal tags | Isolated runtime, large model, and substantial VRAM |
 | Chatterbox Turbo Replicate | Cloud | Provider voice or reference clone | Expressive English without local GPU work | Reference text/audio leave the computer; billed by Replicate |
-| VoxCPM 1.5 | Local CUDA recommended | Reference clone | Expressive English or Chinese cloning | Large first download and slower local inference |
-| Pocket TTS Clone | Local CPU | Reference audio or saved voice state | CPU-only English cloning | Older, English-only adapter; cloning is slower than presets |
+| VoxCPM2 | Local CUDA recommended | Design and directed clone | Multilingual character dialogue | Large first download and slower local inference |
+| Pocket TTS Clone | Local CPU | Reference audio or saved voice state | CPU-only multilingual cloning | Gated model; cloning is slower than presets |
 | Pocket TTS Preset | Local CPU | Installed preset voices | Simple private CPU generation | Limited voice catalog |
 | Qwen3 CustomVoice | Local CUDA recommended | Model-provided speakers plus instruction | Directed tone and delivery with stable built-ins | Large model; instructions do not create a new identity |
 | Qwen3 Voice Clone | Local CUDA recommended | Reference clone | High-quality multilingual cloning | Large model and reference preparation |
 | OmniVoice Clone | Local; CUDA recommended | Reference clone | Broad multilingual coverage | Isolated runtime and several-GB model |
-| KittenTTS | Local CPU | Eight built-in voices | Small, simple, low-resource English TTS | No cloning and fewer controls |
+| KittenTTS | Local CPU | 37 Nano voices | Eight languages, selected by voice | No cloning and fewer controls |
 | IndexTTS | Local CUDA recommended | Reference clone | English/Chinese zero-shot cloning | Isolated runtime; many performance controls |
 | Dot.TTS | Local CUDA strongly recommended | Reference clone plus transcript | High-quality 48 kHz cloning | 2B model, long first run, clean transcript-dependent prompt |
 | Audio8 TTS | Local CUDA recommended | Reference clone plus exact transcript, or unconditioned speech | Compact multilingual 44.1 kHz cloning | Preview model; 150 characters is the preferred target, with configurable sentence-preserving overflow |
@@ -38,7 +38,7 @@ OmniVoice Design is available through [Voices → Voice creation](help:voice-cre
 ## Hardware and privacy
 
 - **Easiest CPU choices:** KittenTTS, Pocket TTS Preset, and Kokoro. Kokoro can also use CUDA.
-- **GPU-focused local choices:** Chatterbox Turbo, VoxCPM 1.5, Qwen3-TTS, OmniVoice, IndexTTS, Dot.TTS, Audio8 TTS, and Breeze TTS 2. Some adapters permit CPU selection, but large-model generation can be impractically slow. Breeze requires NVIDIA CUDA in its official runtime.
+- **GPU-focused local choices:** Chatterbox Turbo, VoxCPM2, Qwen3-TTS, OmniVoice, IndexTTS, Dot.TTS, Audio8 TTS, and Breeze TTS 2. Some adapters permit CPU selection, but large-model generation can be impractically slow. Breeze requires NVIDIA CUDA in its official runtime.
 - **Cloud and remote choices:** the two Replicate engines, Azure Speech, Edge TTS, ElevenLabs, OpenAI-compatible TTS, and LocalAI use another service endpoint. No TTS inference GPU is required on the TTS-Story host, although a LocalAI server on the same computer still shares that computer's resources.
 - **Private after download:** local engines keep manuscript and generated speech on this computer. Initial installation, model downloads, and optional model updates still contact package or model hosts.
 - **Cloud boundary:** cloud engines send the text being spoken to the provider. Cloning engines also send their reference audio when the provider performs synthesis.

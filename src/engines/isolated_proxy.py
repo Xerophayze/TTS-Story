@@ -39,7 +39,7 @@ ENGINE_DIRS = {
 }
 SAMPLE_RATES = {
     "kokoro": 24000,
-    "voxcpm_local": 44100,
+    "voxcpm_local": 48000,
     "pocket_tts": 24000,
     "pocket_tts_preset": 24000,
     "qwen3_custom": 24000,
@@ -114,6 +114,8 @@ class IsolatedEngineProxy(TtsEngineBase):
             if value not in (None, "")
         }
         self._sample_rate = SAMPLE_RATES.get(engine_name, 24000)
+        if engine_name == "voxcpm_local" and "1.5" in constructor.get("model_id", ""):
+            self._sample_rate = 44100
         self._process = None
         self._process_lock = threading.RLock()
 
@@ -122,7 +124,7 @@ class IsolatedEngineProxy(TtsEngineBase):
         return self._sample_rate
 
     def _execute(self, payload: dict, progress_cb=None, chunk_cb=None) -> dict:
-        if self.name == "breeze_tts_2":
+        if self.name in {"breeze_tts_2", "voxcpm_local"}:
             return self._execute_persistent(payload, progress_cb, chunk_cb)
         payload.update({"engine": self.name, "constructor": self.constructor})
         handle = tempfile.NamedTemporaryFile(mode="w", suffix=".json", encoding="utf-8", delete=False)
@@ -191,7 +193,7 @@ class IsolatedEngineProxy(TtsEngineBase):
                 "operation": "audio", "arguments": {"text": text, **kwargs},
                 "output_path": str(output),
             })
-            audio, _ = sf.read(event.get("path") or output, dtype="float32")
+            audio, self._sample_rate = sf.read(event.get("path") or output, dtype="float32")
             return np.asarray(audio, dtype=np.float32)
 
     def list_voices(self) -> List[dict]:
@@ -229,14 +231,14 @@ class IsolatedEngineProxy(TtsEngineBase):
                     if kind == "complete":
                         return event
                     if kind == "error":
-                        raise RuntimeError(event.get("error") or "Breeze worker failed")
+                        raise RuntimeError(event.get("error") or f"{self.name} worker failed")
                     if kind == "progress" and callable(progress_cb):
                         progress_cb()
                     elif kind == "chunk" and callable(chunk_cb):
                         chunk_cb(event.get("chunk_index"), event.get("metadata") or {}, event.get("path"))
                     elif kind == "engine_ready":
                         self.device = event.get("device", "unknown")
-                raise RuntimeError("Breeze worker stopped before completion:\n" + "\n".join(output))
+                raise RuntimeError(f"{self.name} worker stopped before completion:\n" + "\n".join(output))
             except BaseException:
                 stop_owned_worker(self._process, graceful=False)
                 self._process = None

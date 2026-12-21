@@ -804,7 +804,7 @@ function formatEngineName(engine) {
         'kokoro_replicate': 'Kokoro · Replicate',
         'chatterbox_turbo_local': 'Chatterbox · Local GPU',
         'chatterbox_turbo_replicate': 'Chatterbox · Replicate',
-        'voxcpm_local': 'VoxCPM 1.5 · Local GPU',
+        'voxcpm_local': 'VoxCPM2 · Local GPU',
         'pocket_tts': 'Pocket TTS · Clone Voices',
         'pocket_tts_preset': 'Pocket TTS · Preset Voices',
         'qwen3_custom': 'Qwen3-TTS · Custom Voice',
@@ -2450,7 +2450,7 @@ function renderChunkReviewModal(data) {
                     <label>Voice design prompt
                         <textarea class="speaker-profile-design" rows="2">${escapeHtml(profile.voice_design_prompt || '')}</textarea>
                     </label>
-                    <p>On Breeze generation, the voice type is placed before each chunk's delivery direction. The character profile and voice design prompt are not passage instructions. Older productions may not have saved these properties.</p>
+                    <p>On VoxCPM2 and Breeze, the voice type is placed before each chunk's delivery direction. The character profile and voice design prompt are not passage instructions. Older productions may not have saved these properties.</p>
                     <div class="library-speaker-profile-actions">
                         <button type="button" class="btn btn-sm btn-secondary save-library-speaker-profile" data-speaker="${speakerAttr}">Save Speaker Properties</button>
                         <span class="speaker-profile-save-status" role="status"></span>
@@ -4042,7 +4042,7 @@ async function populateLibraryVoiceSelects(engine) {
                     }));
                 }
             } else if (isKittenTts) {
-                chunkVoices = ['Bella', 'Jasper', 'Luna', 'Bruno', 'Rosie', 'Hugo', 'Kiki', 'Leo']
+                chunkVoices = kittenVoiceNames()
                     .map(voice => ({ id: voice, name: voice, isPrompt: false }));
             } else if (isAzureSpeech) {
                 const data = await getAzureSpeechVoicesCached();
@@ -4208,7 +4208,7 @@ async function populateLibraryVoiceSelects(engine) {
                     }));
                 }
             } else if (isKittenTts) {
-                bulkVoices = ['Bella', 'Jasper', 'Luna', 'Bruno', 'Rosie', 'Hugo', 'Kiki', 'Leo']
+                bulkVoices = kittenVoiceNames()
                     .map(voice => ({ id: voice, name: voice, isPrompt: false }));
             } else if (isAzureSpeech) {
                 const data = await getAzureSpeechVoicesCached();
@@ -4351,7 +4351,7 @@ async function populateLibraryVoiceSelects(engine) {
             <option value="kokoro_replicate">Kokoro · Replicate</option>
             <option value="chatterbox_turbo_local">Chatterbox · Local</option>
             <option value="chatterbox_turbo_replicate">Chatterbox · Replicate</option>
-            <option value="voxcpm_local">VoxCPM 1.5</option>
+            <option value="voxcpm_local">VoxCPM2</option>
             <option value="pocket_tts">Pocket TTS · Clone Voices</option>
             <option value="pocket_tts_preset">Pocket TTS · Preset Voices</option>
             <option value="qwen3_custom">Qwen3-TTS</option>
@@ -4505,7 +4505,7 @@ async function populateLibraryVoiceSelects(engine) {
             <option value="kokoro_replicate">Kokoro · Replicate</option>
             <option value="chatterbox_turbo_local">Chatterbox · Local</option>
             <option value="chatterbox_turbo_replicate">Chatterbox · Replicate</option>
-            <option value="voxcpm_local">VoxCPM 1.5</option>
+            <option value="voxcpm_local">VoxCPM2</option>
             <option value="pocket_tts">Pocket TTS · Clone Voices</option>
             <option value="pocket_tts_preset">Pocket TTS · Preset Voices</option>
             <option value="qwen3_custom">Qwen3-TTS</option>
@@ -5958,7 +5958,7 @@ function _ensureLibraryAwrEntryModal() {
                                     <option value="kokoro_replicate">Kokoro · Replicate</option>
                                     <option value="chatterbox_turbo_local">Chatterbox · Local</option>
                                     <option value="chatterbox_turbo_replicate">Chatterbox · Replicate</option>
-                                    <option value="voxcpm_local">VoxCPM 1.5</option>
+                                    <option value="voxcpm_local">VoxCPM2</option>
                                     <option value="pocket_tts">Pocket TTS · Clone</option>
                                     <option value="pocket_tts_preset">Pocket TTS · Preset</option>
                                     <option value="qwen3_custom">Qwen3-TTS · Custom Voice</option>
@@ -6112,7 +6112,7 @@ async function _libAwrPopulateVoices(engineName) {
                 });
             }
         } else if (isKittenTts) {
-            ['Bella', 'Jasper', 'Luna', 'Bruno', 'Rosie', 'Hugo', 'Kiki', 'Leo'].forEach(voiceName => {
+            kittenVoiceNames().forEach(voiceName => {
                 const opt = document.createElement('option');
                 opt.value = voiceName;
                 opt.textContent = voiceName;

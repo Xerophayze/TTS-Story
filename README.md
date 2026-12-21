@@ -136,20 +136,22 @@ TTS-Story offers both local and connected generation engines. Qwen3 VoiceDesign 
 
 ### Local engine hardware guide
 
+Upgrading an existing installation? In **Settings → Engines**, use **Update / Repair** for the engines you use, then check the model selection. Saved model IDs are preserved. VoxCPM2 supports voice design and directed cloning; Kitten TTS 2 Nano has a new voice list. For older Kitten projects, keep the 0.8 model or reassign the voices.
+
 The figures below are practical planning ranges for the current adapters and default precision, not guaranteed minimums. **Free VRAM** matters: an 8 GB card with 2 GB already occupied does not provide 8 GB to the model.
 
 | Local engine | Processing support | Approximate free VRAM to plan for | CPU-only use | Important notes |
 |---|---|---:|---|---|
 | **[Kokoro-82M](docs/help/engines/kokoro.md)** | CPU or NVIDIA CUDA | **0 GB required**; allow roughly **1–2 GB** when using CUDA | **Practical** | Lightweight built-in voices and local blends. |
 | **[Chatterbox Turbo](docs/help/engines/chatterbox.md)** | NVIDIA CUDA recommended | About **8 GB** | Selectable, but slow | English voice cloning in an isolated environment, avoiding Qwen3 dependency conflicts. |
-| **[VoxCPM 1.5](docs/help/engines/voxcpm.md)** | NVIDIA CUDA recommended | About **6 GB** | Selectable, but impractical for long books | English/Chinese cloning; automatic transcription can add memory overhead. |
+| **[VoxCPM2](docs/help/engines/voxcpm.md)** | NVIDIA CUDA recommended | About **8 GB** | Selectable, but impractical for long books | 48 kHz voice design and directed cloning, no transcript required. Legacy 1.5 remains selectable. |
 | **[Qwen3-TTS CustomVoice / Clone](docs/help/engines/qwen3.md)** | NVIDIA CUDA recommended | Roughly **6–8 GB** in bf16/fp16; **8 GB+ recommended** | Selectable, but impractical for long books | Each mode normally loads its own 1.7B model. |
 | **[OmniVoice Clone](docs/help/engines/omnivoice.md)** | NVIDIA CUDA, Apple MPS, or CPU | Roughly **4–6 GB** in float16; **8 GB is safer** | Supported, but extremely slow | Isolated environment; transcription or float32 can increase memory use. |
-| **[Pocket TTS Preset / Clone](docs/help/engines/pocket-tts.md)** | CPU only | **0 GB** | **Designed for CPU** | English-only in the current adapter. |
-| **[KittenTTS](docs/help/engines/kitten-tts.md)** | CPU only | **0 GB** | **Designed for CPU** | Eight English voices; model variants are approximately 25–80 MB. |
+| **[Pocket TTS Preset / Clone](docs/help/engines/pocket-tts.md)** | CPU only | **0 GB** | **Designed for CPU** | Pocket TTS 4: seven languages and lightweight English variants. |
+| **[KittenTTS](docs/help/engines/kitten-tts.md)** | CPU only | **0 GB** | **Designed for CPU** | Kitten TTS 2 Nano: 37 voices across eight languages. Legacy 0.8 available. |
 | **[IndexTTS 2.5](docs/help/engines/index-tts.md)** | NVIDIA CUDA strongly recommended | Plan for **8–12 GB** with emotion guidance; usage varies with precision and text | Selectable, but very slow | Isolated multilingual cloning with passage-level emotion guidance; version 2 also remains selectable. |
-| **[Dot.TTS](docs/help/engines/dots-tts.md)** | NVIDIA CUDA strongly recommended | Plan for roughly **10–12 GB** | Installation may work, but inference can be impractical | 2B-parameter, 48 kHz cloning model with multi-GB downloads. |
-| **[Audio8 TTS 0.6B](docs/help/engines/audio8-tts.md)** | NVIDIA CUDA recommended; CPU fallback | Benchmark pending; the BF16 model is compact but codec and generation state add overhead | Available in FP32, but potentially slow | 44.1 kHz multilingual cloning; exact reference transcript required; sentence-preserving soft and hard chunk limits. |
+| **[Dot.TTS](docs/help/engines/dots-tts.md)** | NVIDIA CUDA strongly recommended | Plan for roughly **10–12 GB** | Installation may work, but inference can be impractical | 48 kHz cloning with optional two-step distilled MeanFlow. |
+| **[Audio8 Realistic Air](docs/help/engines/audio8-tts.md)** | NVIDIA CUDA recommended; CPU fallback | Benchmark pending; the BF16 model is compact but codec and generation state add overhead | Available in FP32, but potentially slow | 44.1 kHz cloning in 23 languages; exact reference transcript required; sentence-preserving soft and hard chunk limits. |
 | **[Breeze TTS 2](docs/help/engines/breeze-tts-2.md)** | NVIDIA CUDA required | About **7.7 GB** eager; **12 GB recommended**. Fast mode uses about **14.4 GB**; **24 GB recommended** | Not supported by the official runtime | English/Chinese voice design, cloning, and direction. Model weights and self-hosted outputs are research/non-commercial only. Linux is upstream-supported; native Windows integration is experimental. |
 
 ### Cloud engine requirements
@@ -242,7 +244,7 @@ TTS-Story integrates the work of the following projects, authors, and providers.
 - [IndexTTS](https://github.com/index-tts/index-tts) by the Bilibili IndexTTS team
 - [OmniVoice](https://github.com/k2-fsa/OmniVoice) by the OmniVoice authors and k2-fsa contributors
 - [Dot.TTS / dots.tts](https://github.com/studio-dots-ai/dots.tts) by the dots.tts team (originally hosted under RedNote HiLab)
-- [Audio8 TTS](https://github.com/Edge0-AI/Audio8_TTS) by the Audio8 / Edge0 team; [model card](https://huggingface.co/Edge0/Audio8-TTS-Preview-0.6b)
+- [Audio8 TTS](https://github.com/Edge0-AI/Audio8_TTS) by the Audio8 / Edge0 team; [model card](https://huggingface.co/Edge0/Audio8-TTS-Realistic-Air)
 - [Breeze TTS 2](https://github.com/breezeblue-ai/breeze-tts) by BreezeBlue; [original model](https://huggingface.co/BreezeBlue/Breeze-TTS-2)
 - [Breeze-TTS-2.cpp](https://github.com/HoppouAI/Breeze-TTS-2.cpp) and its [GGUF conversions](https://huggingface.co/HoppouAI/Breeze-TTS-2.cpp) by HoppouAI — the community C++/Vulkan implementation used by our Breeze Q8 backend, built on [ggml](https://github.com/ggml-org/ggml). Credit for the original model remains with BreezeBlue.
 - [StyleTTS 2](https://github.com/yl4579/StyleTTS2) by Yinghao Aaron Li and coauthors — upstream architecture acknowledged by Kokoro, not a separate selectable TTS-Story engine.

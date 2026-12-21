@@ -18,7 +18,7 @@ MAIN_ENV_PACKAGES = {
     "VoxCPM": "voxcpm",
     "Qwen3 TTS": "qwen-tts",
     "FlashAttention (optional)": "flash-attn",
-    "KittenTTS": "kittentts",
+    "KittenTTS": "kittenml",
     "Replicate client": "replicate",
     "Edge TTS client": "edge-tts",
     "PyTorch": "torch",
@@ -28,15 +28,15 @@ MAIN_ENV_PACKAGES = {
 
 MODEL_DEFAULTS = {
     "Chatterbox Turbo": "ResembleAI/chatterbox-turbo",
-    "Pocket TTS": "variant b6369a24",
-    "VoxCPM": "openbmb/VoxCPM1.5",
+    "Pocket TTS": "English (4.0.1)",
+    "VoxCPM": "openbmb/VoxCPM2",
     "Qwen3 Custom Voice": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
     "Qwen3 Voice Clone": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
-    "KittenTTS": "KittenML/kitten-tts-mini-0.8",
+    "KittenTTS": "KittenML/kitten-tts-2-nano",
     "OmniVoice (isolated)": "k2-fsa/OmniVoice",
     "IndexTTS (isolated)": "IndexTTS-2.5",
     "Dot.TTS (isolated)": "rednote-hilab/dots.tts-soar",
-    "Audio8 TTS (isolated)": "Audio8/Audio8-TTS-Preview-0.6b",
+    "Audio8 TTS (isolated)": "Edge0/Audio8-TTS-Realistic-Air",
 }
 
 

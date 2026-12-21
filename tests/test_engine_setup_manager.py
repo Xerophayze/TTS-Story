@@ -462,7 +462,7 @@ def test_pocket_access_checks_gated_file_without_downloading(monkeypatch, upstre
     import requests
 
     def head(url, *, headers, allow_redirects, timeout):
-        assert url == "https://huggingface.co/kyutai/pocket-tts/resolve/main/tts_b6369a24.safetensors"
+        assert url == "https://huggingface.co/kyutai/pocket-tts/resolve/main/languages/english/model.safetensors"
         assert headers == {"Authorization": "Bearer test-credential"}
         assert not allow_redirects
         assert timeout == 15

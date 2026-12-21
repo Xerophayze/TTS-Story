@@ -43,7 +43,7 @@ MAIN_ENV_PACKAGES = {
     "voxcpm_local": ["voxcpm"],
     "pocket_tts": ["pocket-tts"],
     "qwen3": ["qwen-tts"],
-    "kitten_tts": ["kittentts"],
+    "kitten_tts": ["kittenml", "kittentts"],
     "edge_tts": ["edge-tts"],
     "audio8_tts": [],
     "breeze_tts_2": [],
@@ -230,8 +230,9 @@ def torch_works(python: Path = Path(sys.executable)) -> bool:
     ).returncode == 0
 
 
-def install_torch(python: Path = Path(sys.executable), *, isolated_28: bool = False, cpu_only: bool = False) -> None:
-    if torch_works(python) and not isolated_28:
+def install_torch(python: Path = Path(sys.executable), *, isolated_28: bool = False, cpu_only: bool = False,
+                  check_blackwell: bool = False) -> None:
+    if torch_works(python) and not isolated_28 and not (check_blackwell and is_blackwell()):
         print("A working PyTorch installation is already available; keeping it.", flush=True)
         return
     pip = [str(python), "-m", "pip", "install", "--upgrade"]
@@ -310,11 +311,12 @@ def install_isolated_engine(engine: str) -> None:
         return
     python = ensure_venv(engine_dir / ".venv")
     if engine in TORCH_ENGINES:
-        install_torch(python, cpu_only=engine == "pocket_tts")
-    elif engine == "kitten_tts" and IN_CONTAINER and not torch_works(python):
+        # A working cu124 import alone does not imply kernels for RTX 50 cards.
+        install_torch(python, cpu_only=engine == "pocket_tts",
+                      check_blackwell=engine in {"audio8_tts", "voxcpm_local"})
+    elif engine == "kitten_tts":
         # A transitive dependency otherwise fetches large CUDA packages for this CPU engine.
-        run([str(python), "-m", "pip", "install", "torch==2.8.0+cpu",
-             "--index-url", "https://download.pytorch.org/whl/cpu"])
+        install_torch(python, cpu_only=True)
     run([str(python), "-m", "pip", "install", *ISOLATED_AUDIO_RUNTIME])
     requirement = ENGINE_REQUIREMENTS / ISOLATED_ENGINES[engine]
     run([str(python), "-m", "pip", "install", "-r", str(requirement)])
@@ -404,7 +406,7 @@ def install_dots_tts() -> None:
     repo_dir = engine_dir / "repo"
     if not (repo_dir / "pyproject.toml").is_file():
         repo_dir.parent.mkdir(parents=True, exist_ok=True)
-        run(["git", "clone", "https://github.com/rednote-hilab/dots.tts.git", str(repo_dir)])
+        run(["git", "clone", "https://github.com/studio-dots-ai/dots.tts.git", str(repo_dir)])
     python = ensure_venv(engine_dir / ".venv")
     install_torch(python, isolated_28=True)
     constraints = repo_dir / "constraints/recommended.txt"
@@ -414,7 +416,13 @@ def install_dots_tts() -> None:
         "torchdiffeq", "tqdm", "lingua-language-detector",
     ]
     run([str(python), "-m", "pip", "install", "-c", str(constraints), *dependencies])
-    run([str(python), "-m", "pip", "install", "-e", str(repo_dir), "--no-deps"])
+    # Older editable checkouts predate fixed-step sampling. Upgrade the venv
+    # without pulling over an existing checkout or modifying local edits.
+    runtime = repo_dir / "src/dots_tts/runtime.py"
+    if runtime.is_file() and "def resolve_sampling_options(" in runtime.read_text(encoding="utf-8"):
+        run([str(python), "-m", "pip", "install", "-e", str(repo_dir), "--no-deps"])
+    else:
+        run([str(python), "-m", "pip", "install", "dots.tts==0.3.1", "--no-deps"])
     run([str(python), str(engine_dir / "dots_tts_worker.py"), "--check-env"])
     (engine_dir / ".dots_tts_ready").touch()
     print("Dot.TTS is installed. Model files download on first use.", flush=True)

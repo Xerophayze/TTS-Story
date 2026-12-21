@@ -115,6 +115,8 @@ from src.engines.pocket_tts_engine import POCKET_TTS_AVAILABLE
 from src.engines.kitten_tts_engine import (
     KITTEN_TTS_AVAILABLE,
     KITTEN_TTS_BUILTIN_VOICES,
+    KITTEN_LEGACY_VOICES,
+    KITTEN_NANO_VOICES,
     KITTEN_TTS_DEFAULT_MODEL,
 )
 from src.engines.index_tts_engine import (
@@ -402,7 +404,7 @@ DEFAULT_CONFIG = {
     "localai_tts_max_parallel": 1,
     "localai_tts_max_retries": 4,
     "localai_tts_chunk_size": 1000,
-    "audio8_tts_model_id": "Audio8/Audio8-TTS-Preview-0.6b",
+    "audio8_tts_model_id": "Edge0/Audio8-TTS-Realistic-Air",
     "audio8_tts_device": "auto",
     "audio8_tts_dtype": "auto",
     "audio8_tts_temperature": 0.8,
@@ -465,12 +467,12 @@ DEFAULT_CONFIG = {
     "chatterbox_turbo_replicate_top_k": 1000,
     "chatterbox_turbo_replicate_repetition_penalty": 1.2,
     "chatterbox_turbo_replicate_seed": None,
-    "voxcpm_local_model_id": "openbmb/VoxCPM1.5",
+    "voxcpm_local_model_id": "openbmb/VoxCPM2",
     "voxcpm_local_device": "auto",
     "voxcpm_local_default_prompt": "",
     "voxcpm_local_default_prompt_text": "",
     "voxcpm_local_cfg_value": 2.0,
-    "voxcpm_local_inference_timesteps": 32,
+    "voxcpm_local_inference_timesteps": 10,
     "voxcpm_local_normalize": True,  # Enable text normalization for numbers/abbreviations
     "voxcpm_local_denoise": False,
     "qwen3_custom_model_id": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
@@ -502,8 +504,8 @@ DEFAULT_CONFIG = {
     "omnivoice_post_process": True,
     "omnivoice_duration_safety_margin": 0.25,
     "omnivoice_batch_size": 1,
-    "pocket_tts_model_variant": "b6369a24",
-    "pocket_tts_temp": 0.7,
+    "pocket_tts_model_variant": "english",
+    "pocket_tts_temp": 0.3,
     "pocket_tts_lsd_decode_steps": 1,
     "pocket_tts_noise_clamp": None,
     "pocket_tts_eos_threshold": -4.0,
@@ -512,8 +514,8 @@ DEFAULT_CONFIG = {
     "pocket_tts_prompt_truncate": False,
     "pocket_tts_num_threads": None,
     "pocket_tts_interop_threads": None,
-    "kitten_tts_model_id": "KittenML/kitten-tts-mini-0.8",
-    "kitten_tts_default_voice": "Jasper",
+    "kitten_tts_model_id": "KittenML/kitten-tts-2-nano",
+    "kitten_tts_default_voice": "Eleanor",
     "kitten_tts_chunk_size": 300,
     "index_tts_model_version": "IndexTTS-2.5",
     "index_tts_use_bf16": True,
@@ -776,7 +778,7 @@ VOXCPM_LOCAL_FLOAT_SETTINGS = {
     "voxcpm_local_cfg_value": (0.1, 5.0, 2.0),
 }
 VOXCPM_LOCAL_INT_SETTINGS = {
-    "voxcpm_local_inference_timesteps": (10, 100, 32),
+    "voxcpm_local_inference_timesteps": (1, 100, 10),
 }
 
 CHATTERBOX_TURBO_REPLICATE_SETTING_KEYS = {
@@ -1067,8 +1069,8 @@ def _normalize_kitten_tts_options(options: Dict[str, Any]) -> Dict[str, Any]:
         if key == "kitten_tts_model_id":
             result[key] = (value or KITTEN_TTS_DEFAULT_MODEL).strip()
         elif key == "kitten_tts_default_voice":
-            v = (value or "Jasper").strip()
-            result[key] = v if v in KITTEN_TTS_BUILTIN_VOICES else "Jasper"
+            v = (value or "Eleanor").strip()
+            result[key] = v if v in KITTEN_TTS_BUILTIN_VOICES or v in KITTEN_LEGACY_VOICES else "Eleanor"
         elif key == "kitten_tts_chunk_size":
             result[key] = _coerce_int(value, minimum=50, maximum=600, fallback=300)
     return result
@@ -2913,8 +2915,11 @@ def _engine_signature(engine_name: str, config: Dict) -> str:
             str(config.get("chatterbox_turbo_replicate_seed")),
         )
         return f"{engine_name}::{'|'.join(parts)}"
+    if engine_name == "kitten_tts":
+        return f"{engine_name}::{config.get('kitten_tts_model_id')}::{config.get('kitten_tts_default_voice')}"
     if engine_name == "voxcpm_local":
         parts = (
+            (config.get("voxcpm_local_device") or "auto").strip(),
             (config.get("voxcpm_local_model_id") or "").strip(),
             (config.get("voxcpm_local_default_prompt") or "").strip(),
             (config.get("voxcpm_local_default_prompt_text") or "").strip(),
@@ -3175,11 +3180,11 @@ def _create_engine(engine_name: str, config: Dict) -> TtsEngineBase:
         return get_engine(
             "voxcpm_local",
             device=device or "auto",
-            model_id=(config.get("voxcpm_local_model_id") or "openbmb/VoxCPM1.5").strip(),
+            model_id=(config.get("voxcpm_local_model_id") or "openbmb/VoxCPM2").strip(),
             default_prompt=(config.get("voxcpm_local_default_prompt") or "").strip() or None,
             default_prompt_text=(config.get("voxcpm_local_default_prompt_text") or "").strip() or None,
             cfg_value=float(config.get("voxcpm_local_cfg_value") or 2.0),
-            inference_timesteps=int(config.get("voxcpm_local_inference_timesteps") or 32),
+            inference_timesteps=int(config.get("voxcpm_local_inference_timesteps") or 10),
             normalize=bool(config.get("voxcpm_local_normalize", False)),
             denoise=bool(config.get("voxcpm_local_denoise", False)),
         )
@@ -3219,7 +3224,7 @@ def _create_engine(engine_name: str, config: Dict) -> TtsEngineBase:
         return get_engine(
             "audio8_tts",
             device=(config.get("audio8_tts_device") or "auto").strip(),
-            model_id=(config.get("audio8_tts_model_id") or "Audio8/Audio8-TTS-Preview-0.6b").strip(),
+            model_id=(config.get("audio8_tts_model_id") or "Edge0/Audio8-TTS-Realistic-Air").strip(),
             dtype=(config.get("audio8_tts_dtype") or "auto").strip(),
             temperature=float(config.get("audio8_tts_temperature") or 0.8),
             top_p=float(config.get("audio8_tts_top_p") or 0.95),
@@ -3318,8 +3323,8 @@ def _create_engine(engine_name: str, config: Dict) -> TtsEngineBase:
             "pocket_tts",
             environment={"HF_TOKEN": (config.get("huggingface_token") or "").strip()},
             device="cpu",
-            model_variant=(config.get("pocket_tts_model_variant") or "b6369a24").strip(),
-            temp=float(config.get("pocket_tts_temp") or 0.7),
+            model_variant=(config.get("pocket_tts_model_variant") or "english").strip(),
+            temp=float(config.get("pocket_tts_temp") or 0.3),
             lsd_decode_steps=int(config.get("pocket_tts_lsd_decode_steps") or 1),
             noise_clamp=config.get("pocket_tts_noise_clamp"),
             eos_threshold=float(config.get("pocket_tts_eos_threshold") or -4.0),
@@ -3335,7 +3340,7 @@ def _create_engine(engine_name: str, config: Dict) -> TtsEngineBase:
         return get_engine(
             "kitten_tts",
             model_id=(config.get("kitten_tts_model_id") or KITTEN_TTS_DEFAULT_MODEL).strip(),
-            default_voice=(config.get("kitten_tts_default_voice") or "Jasper").strip(),
+            default_voice=(config.get("kitten_tts_default_voice") or "Eleanor").strip(),
         )
 
     if engine_name == "index_tts":
@@ -5118,6 +5123,10 @@ def _run_queued_job(job_data: Dict[str, Any], *, cloud_slot: bool = False) -> No
                 process_qwen3_voice_design_preview_task(job_data)
             elif job_type == "qwen3_voice_design_save":
                 process_qwen3_voice_design_save_task(job_data)
+            elif job_type == "voxcpm_voice_design_preview":
+                process_voxcpm_voice_design_preview_task(job_data)
+            elif job_type == "voxcpm_voice_design_save":
+                process_qwen3_voice_design_save_task(job_data)
             elif job_type == "breeze_voice_design_preview":
                 process_breeze_voice_design_preview_task(job_data)
             elif job_type == "breeze_voice_design_save":
@@ -6724,6 +6733,7 @@ def _prune_qwen3_voice_design_tasks(max_age_seconds: int = 3600) -> None:
         for task_id, entry in list(jobs.items()):
             if entry.get("job_type") not in {
                 "qwen3_voice_design_preview", "qwen3_voice_design_save",
+                "voxcpm_voice_design_preview", "voxcpm_voice_design_save",
                 "breeze_voice_design_preview", "breeze_voice_design_save",
             }:
                 continue
@@ -6755,7 +6765,7 @@ def _enqueue_qwen3_voice_design_task(task_type: str, payload: Dict[str, Any]) ->
         "progress": 0,
         "created_at": datetime.now().isoformat(),
         "job_type": task_type,
-        "title": "Qwen3 VoiceDesign",
+        "title": "VoxCPM2 Voice Design" if task_type.startswith("voxcpm_") else "Qwen3 VoiceDesign",
     }
     with queue_lock:
         jobs[job_id] = job_entry
@@ -6764,7 +6774,7 @@ def _enqueue_qwen3_voice_design_task(task_type: str, payload: Dict[str, Any]) ->
         "job_type": task_type,
         "payload": payload,
     }
-    if task_type == "qwen3_voice_design_preview":
+    if task_type in {"qwen3_voice_design_preview", "voxcpm_voice_design_preview"}:
         job_payload["config"] = load_config()
     job_queue.put(job_payload)
     return job_id
@@ -6843,6 +6853,42 @@ def process_qwen3_voice_design_preview_task(job_data: Dict[str, Any]) -> None:
         raise
     finally:
         _cleanup_qwen_voice_design_generation()
+
+
+def process_voxcpm_voice_design_preview_task(job_data: Dict[str, Any]) -> None:
+    payload = job_data["payload"]
+    text = _ensure_voice_design_preview_length(payload.get("text") or "")
+    instruction = _clean_voice_design_instruction(
+        payload.get("voice_design_prompt") or payload.get("voice_type") or payload.get("instruct") or "", 400
+    )
+    if not instruction:
+        raise ValueError("Enter a voice description or Voice Type for VoxCPM2.")
+    seed = int(payload["seed"]) if payload.get("seed") is not None else uuid.uuid4().int & 0x7fffffff
+    # Casting always uses V2, even when a previous project still uses 1.5.
+    config = {**job_data["config"], "voxcpm_local_model_id": "openbmb/VoxCPM2"}
+    with gpu_generation_lifecycle_lock:
+        if (qwen3_voice_design_process is not None or breeze_voice_design_process is not None
+                or qwen3_voice_design_model is not None):
+            _release_voice_design_memory()
+        engine = get_tts_engine("voxcpm_local", config)
+        audio = engine.generate_audio(text, design_instruction=instruction, seed=seed)
+        rate = engine.sample_rate
+    buf = io.BytesIO()
+    sf.write(buf, audio, rate, format="WAV")
+    wav = buf.getvalue()
+    job_id = job_data["job_id"]
+    result = {
+        "audio_base64": base64.b64encode(wav).decode("ascii"), "mime_type": "audio/wav",
+        "sample_rate": rate, "duration_seconds": len(audio) / rate, "preview_text": text,
+        "model": "openbmb/VoxCPM2", "engine": "voxcpm_voice_design", "task_id": job_id,
+        "instruction": instruction, "language": payload.get("language") or "Auto",
+        "seed": seed, "wav_sha256": hashlib.sha256(wav).hexdigest(),
+        "sampling_parameters": {"cfg_value": config.get("voxcpm_local_cfg_value"),
+                                "inference_timesteps": config.get("voxcpm_local_inference_timesteps")},
+    }
+    with queue_lock:
+        jobs[job_id].update(status="completed", progress=100, completed_at=datetime.now().isoformat(), result=result)
+    _persist_job_state(job_id, force=True)
 
 
 def process_breeze_voice_design_preview_task(job_data: Dict[str, Any]) -> None:
@@ -7086,7 +7132,7 @@ def index():
             response = app.make_response(render_template('api-unlock.html', key_configured=api_access.key_configured(config)))
             response.headers['Cache-Control'] = 'no-store'
             return response
-    return render_template('index.html')
+    return render_template('index.html', kitten_nano=KITTEN_NANO_VOICES, kitten_legacy=KITTEN_LEGACY_VOICES)
 
 
 def _load_chatterbox_voice_entries() -> List[Dict[str, Any]]:
@@ -7284,7 +7330,7 @@ def _public_designed_voice(entry):
     code = f"{voice_api.DESIGNED_VOICE_PREFIX}{record_id}"
     return {
         "id": record_id, "voice_code": code, "name": entry.get("name"),
-        "engine": "qwen3_voice_design", "language": entry.get("language"),
+        "engine": voice_api.voice_metadata(entry)["engine"], "language": entry.get("language"),
         "gender": entry.get("gender"), "duration_seconds": entry.get("duration_seconds"),
         "approval_status": voice_api.voice_status(entry), "archived": bool(entry.get("archived")),
         "sample_url": f"/api/designed-voices/{code}/sample",
@@ -7419,7 +7465,7 @@ def verify_pocket_tts_huggingface_access():
     # Check the file metadata only, and never forward credentials to a CDN.
     try:
         result = http.head(
-            "https://huggingface.co/kyutai/pocket-tts/resolve/main/tts_b6369a24.safetensors",
+            "https://huggingface.co/kyutai/pocket-tts/resolve/main/languages/english/model.safetensors",
             headers={"Authorization": f"Bearer {token}"},
             allow_redirects=False,
             timeout=15,
@@ -10113,7 +10159,7 @@ def preview_audio():
             _voice = voice.lower() if engine_name == 'qwen3_custom' and voice else voice
             # For engines that accept audio_prompt_path natively, pass it directly.
             # For engines that use voice= as the prompt path (e.g. pocket_tts), put it back there.
-            _has_prompt_param = 'audio_prompt_path' in _sig.parameters
+            _has_prompt_param = 'audio_prompt_path' in _sig.parameters or engine_name in {"voxcpm_local", "audio8_tts"}
             _effective_voice = audio_prompt_path if (audio_prompt_path and not _has_prompt_param) else _voice
             _kwargs = dict(
                 text=text,
@@ -10127,7 +10173,11 @@ def preview_audio():
                 _kwargs['audio_prompt_path'] = audio_prompt_path
             if 'voice_options' in _sig.parameters:
                 _kwargs['voice_options'] = data.get('extra') or {}
+            if engine_name == "voxcpm_local":
+                _kwargs.update(extra=data.get("extra") or {}, delivery_instruction=data.get("delivery_instruction"))
             audio = engine.generate_audio(**_kwargs)
+            if engine_name in {"voxcpm_local", "audio8_tts", "pocket_tts", "pocket_tts_preset", "kitten_tts"}:
+                sample_rate = engine.sample_rate
             if hasattr(audio, 'size') and audio.size == 0:
                 raise RuntimeError("No audio produced for the requested preview.")
             if hasattr(audio, 'size'):
@@ -14003,6 +14053,8 @@ def cancel_job(job_id):
 
 
 QUEUE_HIDDEN_JOB_TYPES = frozenset({
+    "voxcpm_voice_design_preview",
+    "voxcpm_voice_design_save",
     "qwen3_voice_design_preview",
     "qwen3_voice_design_save",
     "breeze_voice_design_preview",
@@ -14515,7 +14567,7 @@ def _engine_setup_catalog(config: Optional[Dict[str, Any]] = None) -> List[Dict[
         ("kokoro_replicate", "Kokoro · Replicate", "cloud", replicate_ready, "kokoro-replicate"),
         ("chatterbox_turbo_local", "Chatterbox Local", "local", CHATTERBOX_TURBO_AVAILABLE, "chatterbox-local"),
         ("chatterbox_turbo_replicate", "Chatterbox Cloud", "cloud", chatterbox_cloud_ready, "chatterbox-replicate"),
-        ("voxcpm_local", "VoxCPM 1.5", "local", isolated_engine_available("voxcpm_local"), "voxcpm"),
+        ("voxcpm_local", "VoxCPM2", "local", isolated_engine_available("voxcpm_local"), "voxcpm"),
         ("pocket_tts", "Pocket TTS · Clone", "local", isolated_engine_available("pocket_tts"), "pocket-tts"),
         ("pocket_tts_preset", "Pocket TTS · Presets", "local", isolated_engine_available("pocket_tts_preset"), "pocket-tts"),
         ("qwen3_custom", "Qwen3-TTS · Custom Voice", "local", isolated_engine_available("qwen3_custom"), "qwen3"),
@@ -15055,6 +15107,8 @@ def health_check():
         "qwen3_available": isolated_engine_available("qwen3_custom"),
         "qwen3_voice_design_available": isolated_engine_available("qwen3_custom"),
         "qwen3_voice_design_api_version": 2,
+        "voxcpm_voice_design_available": isolated_engine_available("voxcpm_local"),
+        "voxcpm_voice_design_api_version": 1,
         "qwen3_voice_design_instruction_max_chars": MAX_QWEN_VOICE_DESIGN_INSTRUCTION_CHARS,
         "breeze_voice_design_available": (
             _breeze_runtime_ready(config)
@@ -15121,6 +15175,23 @@ def qwen3_metadata():
             "spanish", "italian", "portuguese", "russian"
         ],
     })
+
+
+@app.route('/api/voxcpm/voice-design/preview', methods=['POST'])
+@app.route('/api/voxcpm/voice-design/save', methods=['POST'])
+def voxcpm_voice_design_request():
+    if not isolated_engine_available("voxcpm_local"):
+        return jsonify(success=False, error="Install VoxCPM2 under Settings → Engines."), 400
+    payload = request.get_json(silent=True) or {}
+    action = request.path.rsplit("/", 1)[-1]
+    if not (payload.get("text") or "").strip():
+        return jsonify(success=False, error="Sample text is required."), 400
+    if action == "save":
+        if not (payload.get("name") or "").strip() or not payload.get("audio_base64"):
+            return jsonify(success=False, error="Name and preview audio are required."), 400
+        payload.update(engine="voxcpm_voice_design", model="openbmb/VoxCPM2")
+    job_id = _enqueue_qwen3_voice_design_task(f"voxcpm_voice_design_{action}", payload)
+    return jsonify(success=True, job_id=job_id), 202
 
 
 @app.route('/api/qwen3/voice-design/preview', methods=['POST'])
@@ -15209,13 +15280,15 @@ def breeze_voice_design_save():
     return jsonify({"success": True, "job_id": job_id}), 202
 
 
+@app.route('/api/voxcpm/voice-design/tasks/<task_id>', methods=['GET'])
 @app.route('/api/qwen3/voice-design/tasks/<task_id>', methods=['GET'])
 def qwen3_voice_design_task_status(task_id: str):
     with queue_lock:
         job_entry = jobs.get(task_id)
         if not job_entry:
             return jsonify({"success": False, "error": "Task not found."}), 404
-        if job_entry.get("job_type") not in {"qwen3_voice_design_preview", "qwen3_voice_design_save"}:
+        provider = request.path.split("/")[2]
+        if job_entry.get("job_type") not in {f"{provider}_voice_design_preview", f"{provider}_voice_design_save"}:
             return jsonify({"success": False, "error": "Task type mismatch."}), 400
         payload = {
             "success": True,
@@ -15229,6 +15302,7 @@ def qwen3_voice_design_task_status(task_id: str):
         return jsonify(payload)
 
 
+@app.route('/api/voxcpm/voice-design/tasks/<task_id>', methods=['DELETE'])
 @app.route('/api/qwen3/voice-design/tasks/<task_id>', methods=['DELETE'])
 def qwen3_voice_design_task_delete(task_id: str):
     """Acknowledge a terminal casting task and release its in-memory audio."""
@@ -15236,7 +15310,8 @@ def qwen3_voice_design_task_delete(task_id: str):
         job_entry = jobs.get(task_id)
         if not job_entry:
             return jsonify({"success": True, "removed": False})
-        if job_entry.get("job_type") not in {"qwen3_voice_design_preview", "qwen3_voice_design_save"}:
+        provider = request.path.split("/")[2]
+        if job_entry.get("job_type") not in {f"{provider}_voice_design_preview", f"{provider}_voice_design_save"}:
             return jsonify({"success": False, "error": "Task type mismatch."}), 400
         if job_entry.get("status") not in {"completed", "failed", "cancelled", "interrupted"}:
             return jsonify({"success": False, "error": "Task is still active."}), 409

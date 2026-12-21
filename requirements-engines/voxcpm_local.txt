@@ -1,3 +1,5 @@
-voxcpm
+voxcpm==2.0.3
+transformers>=4.57,<5
 funasr
 huggingface-hub
+hf-xet>=1.1

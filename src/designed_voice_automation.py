@@ -1,4 +1,4 @@
-"""External API policy and stable references for Qwen-designed voices."""
+"""External API policy and stable references for locally designed voices."""
 
 import re
 from pathlib import Path
@@ -11,7 +11,7 @@ _VOICE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 def voice_metadata(entry):
     metadata = entry.get("voice_design") if isinstance(entry, dict) else None
-    if isinstance(metadata, dict) and metadata.get("engine") == "qwen3_voice_design":
+    if isinstance(metadata, dict) and metadata.get("engine") in ("qwen3_voice_design", "voxcpm_voice_design"):
         return metadata
     return None
 

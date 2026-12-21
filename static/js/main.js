@@ -7,6 +7,14 @@ window.breezeVoiceDesignAvailable = false;
 window.breezeVoiceDesignAvailabilityKnown = false;
 
 const VOICE_DESIGN_ENGINES = {
+    voxcpm: {
+        label: 'VoxCPM2',
+        previewUrl: '/api/voxcpm/voice-design/preview',
+        saveUrl: '/api/voxcpm/voice-design/save',
+        taskUrl: id => `/api/voxcpm/voice-design/tasks/${encodeURIComponent(id)}`,
+        installMessage: 'Install VoxCPM2 from Settings → Engines to design voices.',
+        settingsTab: 'voxcpm'
+    },
     gemini: {
         label: 'Gemini TTS · Cloud',
         installMessage: 'Save your dedicated Gemini TTS API key under Settings → Engines → Gemini TTS.',
@@ -31,10 +39,11 @@ const VOICE_DESIGN_ENGINES = {
 };
 
 function normalizeVoiceDesignEngine(value) {
-    return ['breeze', 'gemini'].includes(value) ? value : 'qwen3';
+    return ['breeze', 'gemini', 'voxcpm'].includes(value) ? value : 'qwen3';
 }
 
 function voiceDesignEngineAvailable(engine) {
+    if (engine === 'voxcpm') return window.voxcpmVoiceDesignAvailable === true;
     // Hosted design needs no local installation; the designer validates the saved key.
     if (engine === 'gemini') return true;
     return normalizeVoiceDesignEngine(engine) === 'breeze'
@@ -43,6 +52,7 @@ function voiceDesignEngineAvailable(engine) {
 }
 
 function voiceDesignEngineAvailabilityKnown(engine) {
+    if (engine === 'voxcpm') return typeof window.voxcpmVoiceDesignAvailable === 'boolean';
     if (engine === 'gemini') return true;
     return normalizeVoiceDesignEngine(engine) === 'breeze'
         ? window.breezeVoiceDesignAvailabilityKnown === true
@@ -81,16 +91,24 @@ function openBreezeEngineSettings() {
 }
 window.openBreezeEngineSettings = openBreezeEngineSettings;
 
+function openVoxCPMEngineSettings() {
+    if (!closeSpeakerDrawerBeforeLeaving()) return;
+    document.querySelector('.tab-button[data-tab="settings"]')?.click();
+    document.getElementById('engine-settings-group')?.classList.remove('collapsed');
+    document.querySelector('.engine-tab-btn[data-engine-tab="voxcpm"]')?.click();
+}
+
 function refreshQwenVoiceDesignControls() {
-    const anyAvailable = voiceDesignEngineAvailable('gemini') || window.qwenVoiceDesignAvailable === true || window.breezeVoiceDesignAvailable === true;
-    const anyKnown = window.qwenVoiceDesignAvailabilityKnown === true && window.breezeVoiceDesignAvailabilityKnown === true;
+    const engines = Object.keys(VOICE_DESIGN_ENGINES);
+    const anyAvailable = engines.some(voiceDesignEngineAvailable);
+    const anyKnown = engines.every(voiceDesignEngineAvailabilityKnown);
     const hasDetectedSpeakers = Array.isArray(currentStats?.speakers) && currentStats.speakers.length > 0;
 
     const batchButton = document.getElementById('generate-voices-btn');
     if (batchButton) {
         batchButton.disabled = !anyAvailable || !hasDetectedSpeakers;
         batchButton.title = anyAvailable ? 'Generate voices for the whole cast' : (anyKnown
-            ? 'Install Qwen3-TTS or Breeze TTS 2 under Settings → Engines to generate voices.'
+            ? 'Install Qwen3-TTS, VoxCPM2 or Breeze TTS 2 under Settings → Engines to generate voices.'
             : 'Checking voice-design engine availability…');
     }
     document.getElementById('generate-voices-unavailable')?.classList.toggle('hidden', !anyKnown || anyAvailable);
@@ -301,7 +319,7 @@ const HELP_TOPICS = {
     'qwen-voice-creation': {
         title: 'AI Voice Creation',
         body: `
-            <p>Use Qwen3 or Breeze TTS 2 to design a voice from written characteristics, preview it, and save the approved sample. OmniVoice remains available as a separate design option.</p>
+            <p>Use Qwen3, VoxCPM2 or Breeze TTS 2 to design a voice from written characteristics, preview it, and save the approved sample. OmniVoice remains available as a separate design option.</p>
             <ul>
                 <li>Enter a prompt + sample text to generate a preview.</li>
                 <li>Save the result into Voice Prompts for reuse.</li>
@@ -389,7 +407,7 @@ const HELP_TOPICS = {
         `
     },
     'engine-voxcpm': {
-        title: 'VoxCPM 1.5',
+        title: 'VoxCPM2',
         body: `
             <p>Expressive local TTS with voice cloning.</p>
             <ul>
@@ -469,7 +487,7 @@ function buildCharacterPreviewText(_speaker, _profile = {}) {
     return VOICE_DESIGN_STANDARD_PREVIEW_TEXT;
 }
 
-function buildSpeakerVoiceDesignPayload(speaker, displayName) {
+function buildSpeakerVoiceDesignPayload(speaker, displayName, engine) {
     const { profile } = findSpeakerProfile(speaker);
     const voiceType = profile?.voice?.trim() || '';
     const voiceGenderText = `${profile?.voice_design_prompt || ''} ${voiceType}`.toLowerCase();
@@ -480,7 +498,7 @@ function buildSpeakerVoiceDesignPayload(speaker, displayName) {
     if (!voiceType && !profile?.voice_design_prompt?.trim()) {
         throw new Error(`Add a Voice Type for ${speaker} before generating.`);
     }
-    if (!gender) {
+    if (!gender && engine !== 'voxcpm') {
         throw new Error(`Add -male, -female, or -neutral to ${speaker}, or put an explicit adult gender phrase in its Voice Design Prompt.`);
     }
     return {
@@ -506,9 +524,9 @@ function createVoiceDesignCandidateSeed() {
 }
 
 async function generateAndSaveVoiceCandidates(speaker, displayName, statusEl, engineOverride = null) {
-    const payload = buildSpeakerVoiceDesignPayload(speaker, displayName);
     const { profile } = findSpeakerProfile(speaker);
     const designEngine = normalizeVoiceDesignEngine(engineOverride || profile?.voice_design_engine);
+    const payload = buildSpeakerVoiceDesignPayload(speaker, displayName, designEngine);
     if (designEngine === 'gemini') throw new Error('Open the speaker in the Cast list and use Generate voice to audition and select hosted Gemini voices. Local sample batch creation does not support hosted IDs.');
     await requireVoiceDesignBackend(designEngine);
     const engineConfig = getVoiceDesignEngineConfig(designEngine);
@@ -1132,15 +1150,20 @@ function renderHelpSearchResults(query, searchIndex, sectionMap) {
     });
 }
 
-const KITTEN_TTS_VOICES = ['Bella', 'Jasper', 'Luna', 'Bruno', 'Rosie', 'Hugo', 'Kiki', 'Leo'];
+function kittenVoiceGroups(model) {
+    const data = document.getElementById('kitten-tts-default-voice').dataset;
+    return !model || model === 'KittenML/kitten-tts-2-nano'
+        ? JSON.parse(data.nano) : {en: JSON.parse(data.legacy)};
+}
+
+function kittenVoiceNames() {
+    return Object.values(kittenVoiceGroups(window.kittenActiveModel)).flat();
+}
 
 function appendKittenVoiceOptions(selectElement) {
-    KITTEN_TTS_VOICES.forEach(voiceName => {
-        const option = document.createElement('option');
-        option.value = voiceName;
-        option.textContent = voiceName;
-        selectElement.appendChild(option);
-    });
+    for (const [language, names] of Object.entries(kittenVoiceGroups(window.kittenActiveModel))) {
+        for (const name of names) selectElement.add(new Option(`${name} · ${language.toUpperCase()}`, name));
+    }
 }
 
 function appendPocketPresetVoiceOptions(selectElement) {
@@ -5140,7 +5163,7 @@ const engineDisplayNames = {
     'kokoro_replicate': 'Kokoro · Replicate',
     'chatterbox_turbo_local': 'Chatterbox · Local GPU',
     'chatterbox_turbo_replicate': 'Chatterbox · Replicate',
-    'voxcpm_local': 'VoxCPM 1.5 · Local GPU',
+    'voxcpm_local': 'VoxCPM2 · Local GPU',
     'qwen3_custom': 'Qwen3-TTS · Custom Voice',
     'qwen3_clone': 'Qwen3-TTS · Voice Clone',
     'pocket_tts': 'Pocket TTS · Clone',
@@ -5210,6 +5233,7 @@ async function loadHealthStatus() {
                 data.qwen3_voice_design_available ?? data.qwen3_available,
                 true
             );
+            window.voxcpmVoiceDesignAvailable = data.voxcpm_voice_design_available === true;
             setBreezeVoiceDesignAvailability(data.breeze_voice_design_available, true);
             const engineName = data.tts_engine || 'kokoro';
             updateModeIndicator(engineName);
@@ -5572,6 +5596,12 @@ async function requireVoiceDesignBackend(engine = 'qwen3') {
         clearTimeout(timeoutId);
     }
     const data = await parseVoiceDesignApiResponse(response, `verify the ${engineConfig.label} voice-design backend`);
+    if (normalizedEngine === 'voxcpm') {
+        window.voxcpmVoiceDesignAvailable = data.voxcpm_voice_design_available === true;
+        refreshQwenVoiceDesignControls();
+        if (!window.voxcpmVoiceDesignAvailable) throw new Error(engineConfig.installMessage);
+        return;
+    }
     const apiVersion = normalizedEngine === 'breeze'
         ? Number(data.breeze_voice_design_api_version || 0)
         : Number(data.qwen3_voice_design_api_version || 0);
@@ -5939,6 +5969,7 @@ function renderSpeakerProfileSummary(speaker) {
                 <select class="speaker-profile-input" data-role="speaker-voice-design-engine" aria-label="Voice design engine">
                     <option value="qwen3" data-voice-design-option ${voiceDesignEngine === 'qwen3' ? 'selected' : ''}>Qwen3-TTS · VoiceDesign</option>
                     <option value="breeze" data-voice-design-option ${voiceDesignEngine === 'breeze' ? 'selected' : ''}>Breeze TTS 2 · Design</option>
+                    <option value="voxcpm" data-voice-design-option ${voiceDesignEngine === 'voxcpm' ? 'selected' : ''}>VoxCPM2 · Design</option>
                     <option value="gemini" data-voice-design-option ${voiceDesignEngine === 'gemini' ? 'selected' : ''}>Gemini TTS · Cloud Voice Design</option>
                 </select>
                 <label class="input-unit speaker-design-count" title="Voice candidates to generate (1–${maxCandidates})">
@@ -6076,6 +6107,7 @@ function renderSpeakerProfileSummary(speaker) {
     summary.querySelector('[data-role="open-voice-design-settings"]')?.addEventListener('click', () => {
         const engine = normalizeVoiceDesignEngine(voiceDesignEngineSelect?.value);
         if (engine === 'breeze') openBreezeEngineSettings();
+        else if (engine === 'voxcpm') openVoxCPMEngineSettings();
         else openQwen3EngineSettings();
     });
     summary.querySelectorAll('[data-role="approve-voice-candidate"]').forEach(button => {
@@ -6839,7 +6871,7 @@ function displayStatistics(stats) {
     const batchBtn = document.getElementById('generate-voices-btn');
     if (batchBtn) {
         batchBtn.disabled = !hasDetectedSpeakers || !(
-            window.qwenVoiceDesignAvailable === true || window.breezeVoiceDesignAvailable === true
+            Object.keys(VOICE_DESIGN_ENGINES).some(voiceDesignEngineAvailable)
         );
     }
     const buildProfilesBtn = document.getElementById('build-speaker-profiles-btn');
@@ -8036,7 +8068,7 @@ function populateDefaultVoiceSelect() {
     const engineName = getSelectedJobEngine() || runtimeSettings?.tts_engine || 'kokoro';
     const isPocketPreset = isPocketPresetEngine(engineName);
     const isCloudCatalog = isCatalogCloudEngine(engineName);
-    if (!isPocketPreset && !isCloudCatalog && !window.availableVoices) {
+    if (!isPocketPreset && !isKittenEngine(engineName) && !isCloudCatalog && !window.availableVoices) {
         return;
     }
     if (isPocketPreset && !window.availablePocketTtsVoices) {
@@ -8052,7 +8084,10 @@ function populateDefaultVoiceSelect() {
                     : (isLocalAITtsEngine(engineName) ? runtimeSettings?.localai_tts_default_voice : ''))));
     const previousValue = select.value;
     select.innerHTML = '<option value="">Select Default Voice...</option>';
-    if (window.isGeminiTtsEngine?.(engineName)) {
+    if (isKittenEngine(engineName)) {
+        appendKittenVoiceOptions(select);
+        select.value = document.getElementById('kitten-tts-default-voice')?.value || '';
+    } else if (window.isGeminiTtsEngine?.(engineName)) {
         appendProviderVoiceOptions(select, window.geminiTtsVoices || [], 'Google voices');
         select.value = runtimeSettings?.gemini_tts_default_voice || 'Kore';
     } else if (engineName === 'breeze_api') {
@@ -8965,7 +9000,7 @@ async function awrPopulateVoiceSelect(engineName) {
                 });
             }
         } else if (isKittenTts) {
-            KITTEN_TTS_VOICES.forEach(voiceName => {
+            kittenVoiceNames().forEach(voiceName => {
                 const opt = document.createElement('option');
                 opt.value = voiceName;
                 opt.textContent = voiceName;

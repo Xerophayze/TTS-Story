@@ -1,9 +1,4 @@
-"""KittenTTS engine adapter.
-
-KittenTTS is a lightweight CPU-optimized TTS engine. The recommended mini
-model is about 80 MB; the experimental nano-int8 option is about 25 MB.
-Install: pip install https://github.com/KittenML/KittenTTS/releases/download/0.8/kittentts-0.8.0-py3-none-any.whl
-"""
+"""CPU Kitten TTS 2 Nano and legacy 0.8 ONNX adapter."""
 from __future__ import annotations
 
 import logging
@@ -19,8 +14,20 @@ from ..audio_effects import AudioPostProcessor, VoiceFXSettings
 
 logger = logging.getLogger(__name__)
 
-KITTEN_TTS_BUILTIN_VOICES = {"Bella", "Jasper", "Luna", "Bruno", "Rosie", "Hugo", "Kiki", "Leo"}
-KITTEN_TTS_DEFAULT_MODEL = "KittenML/kitten-tts-mini-0.8"
+KITTEN_LEGACY_VOICES = ["Bella", "Jasper", "Luna", "Bruno", "Rosie", "Hugo", "Kiki", "Leo"]
+KITTEN_TTS_DEFAULT_MODEL = "KittenML/kitten-tts-2-nano"
+# From the Nano config.json; selecting the speaker also selects the language.
+KITTEN_NANO_VOICES = {
+    "en": ["Eleanor", "Martha", "Serena", "Iris", "Grace", "Edith", "Otis", "Vincent", "Max", "Danny"],
+    "de": ["Anna", "Mia", "Lukas", "Paul"],
+    "es": ["Sofia", "Elena", "Pablo", "Mateo"],
+    "it": ["Francesca", "Alessandro", "Giorgio", "Davide"],
+    "pt": ["Juliana", "Larissa", "Gustavo", "Caio"],
+    "ru": ["Olga", "Tatiana", "Sergei", "Alexei"],
+    "hi": ["Priya", "Ananya", "Arjun", "Vikram"],
+    "fr": ["Juliette", "Gabriel", "Nicolas"],
+}
+KITTEN_TTS_BUILTIN_VOICES = {name for voices in KITTEN_NANO_VOICES.values() for name in voices}
 KITTEN_TTS_SAMPLE_RATE = 24000
 KITTEN_TTS_CACHE_DIR = Path(__file__).resolve().parents[2] / "models" / "kitten_tts"
 
@@ -36,12 +43,16 @@ def _configure_huggingface_downloads() -> None:
 
 _configure_huggingface_downloads()
 try:
-    from kittentts import KittenTTS as _KittenTTS  # type: ignore
+    from kittenml import KittenTTS as _KittenTTS  # type: ignore
 
     KITTEN_TTS_AVAILABLE = True
 except ImportError:
-    _KittenTTS = None  # type: ignore[assignment]
-    KITTEN_TTS_AVAILABLE = False
+    try:
+        from kittentts import KittenTTS as _KittenTTS
+        KITTEN_TTS_AVAILABLE = True
+    except ImportError:
+        _KittenTTS = None
+        KITTEN_TTS_AVAILABLE = False
 
 
 class KittenTTSEngine(TtsEngineBase):
@@ -51,24 +62,23 @@ class KittenTTSEngine(TtsEngineBase):
     capabilities = EngineCapabilities(
         supports_voice_cloning=False,
         supports_emotion_tags=False,
-        supported_languages=["en"],
+        supported_languages=list(KITTEN_NANO_VOICES),
     )
 
     def __init__(
         self,
         *,
         model_id: str = KITTEN_TTS_DEFAULT_MODEL,
-        default_voice: str = "Jasper",
+        default_voice: str = "Eleanor",
         **_kwargs,
     ) -> None:
         if not KITTEN_TTS_AVAILABLE:
-            raise ImportError(
-                "kittentts is not installed. Run: "
-                "pip install https://github.com/KittenML/KittenTTS/releases/download/0.8/kittentts-0.8.0-py3-none-any.whl"
-            )
+            raise ImportError("Install Kitten TTS from Settings → Engines.")
 
         self.model_id = model_id
-        self.default_voice = default_voice if default_voice in KITTEN_TTS_BUILTIN_VOICES else "Jasper"
+        nano = model_id == KITTEN_TTS_DEFAULT_MODEL
+        self.voices = KITTEN_TTS_BUILTIN_VOICES if nano else KITTEN_LEGACY_VOICES
+        self.default_voice = default_voice if default_voice in self.voices else ("Eleanor" if nano else "Jasper")
         self.post_processor = AudioPostProcessor()
         cache_dir = Path(os.environ.get("KITTEN_TTS_CACHE_DIR") or KITTEN_TTS_CACHE_DIR)
         cache_dir.mkdir(parents=True, exist_ok=True)
@@ -158,7 +168,7 @@ class KittenTTSEngine(TtsEngineBase):
         sample_rate: Optional[int] = None,
         fx_settings: Optional[VoiceFXSettings] = None,
     ) -> np.ndarray:
-        resolved_voice = voice if voice in KITTEN_TTS_BUILTIN_VOICES else self.default_voice
+        resolved_voice = self._resolve_voice(VoiceAssignment(voice=voice))
         return self._synthesize(text, resolved_voice, fx_settings)
 
     def cleanup(self) -> None:
@@ -184,9 +194,9 @@ class KittenTTSEngine(TtsEngineBase):
 
     def _resolve_voice(self, assignment: VoiceAssignment) -> str:
         candidate = (assignment.voice or "").strip()
-        if candidate in KITTEN_TTS_BUILTIN_VOICES:
-            return candidate
-        return self.default_voice
+        if candidate and candidate not in self.voices:
+            raise ValueError(f"{candidate} is not a voice for {self.model_id}. Choose the matching Kitten model in Settings.")
+        return candidate or self.default_voice
 
     def _voice_assignment_for(self, voice_config: Dict[str, Dict], speaker: Optional[str]) -> VoiceAssignment:
         speaker_key = (speaker or "").strip().lower()

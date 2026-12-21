@@ -172,13 +172,12 @@ def _generate_chunks(job: dict) -> list[str]:
                 f"Dot.TTS requires prompt_text with prompt_audio for {Path(prompt_audio).name}."
             )
 
-        kwargs = {
-            "text": chunk["text"],
-            "num_steps": num_steps,
-            "guidance_scale": guidance_scale,
-        }
-        if "speaker_scale" in generate_params:
-            kwargs["speaker_scale"] = speaker_scale
+        kwargs = {"text": chunk["text"]}
+        # Distilled MeanFlow embeds its sampling schedule and guidance.
+        if job.get("model_id") != "dots-studio/dots.tts-mf-2steps":
+            kwargs.update(num_steps=num_steps, guidance_scale=guidance_scale)
+            if "speaker_scale" in generate_params:
+                kwargs["speaker_scale"] = speaker_scale
         if prompt_audio:
             kwargs["prompt_audio_path"] = prompt_audio
         if prompt_text:

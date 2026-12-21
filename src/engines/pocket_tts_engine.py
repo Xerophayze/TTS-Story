@@ -37,15 +37,15 @@ class PocketTTSEngine(TtsEngineBase):
     capabilities = EngineCapabilities(
         supports_voice_cloning=True,
         supports_emotion_tags=False,
-        supported_languages=["en"],
+        supported_languages=["en", "fr", "de", "es", "it", "pt", "nl"],
     )
 
     def __init__(
         self,
         *,
         device: str = "cpu",
-        model_variant: str = "b6369a24",
-        temp: float = 0.7,
+        model_variant: str = "english",
+        temp: float = 0.3,
         lsd_decode_steps: int = 1,
         noise_clamp: Optional[float] = None,
         eos_threshold: float = -4.0,
@@ -89,9 +89,15 @@ class PocketTTSEngine(TtsEngineBase):
             import inspect
 
             signature = inspect.signature(TTSModel.load_model)
-            # Use variant parameter if available, as config expects a YAML file path
-            if "variant" in signature.parameters:
-                load_kwargs["variant"] = model_variant
+            if "language" in signature.parameters:
+                if model_variant.endswith(".yaml"):
+                    load_kwargs["config"] = model_variant
+                else:
+                    load_kwargs["language"] = "english" if model_variant == "b6369a24" else model_variant
+                if "sampler_decode_steps" in signature.parameters:
+                    load_kwargs["sampler_decode_steps"] = load_kwargs.pop("lsd_decode_steps")
+            elif "variant" in signature.parameters:
+                load_kwargs["variant"] = "b6369a24" if model_variant == "english" else model_variant
             elif "config" in signature.parameters and str(model_variant).lower().endswith(".yaml"):
                 load_kwargs["config"] = model_variant
         except Exception:
@@ -380,7 +386,7 @@ class PocketTTSEngine(TtsEngineBase):
         source_path = Path(prompt_path)
         if not source_path.is_file():
             return prompt_path
-        if source_path.suffix.lower() == ".wav":
+        if source_path.suffix.lower() in {".wav", ".safetensors"}:
             return str(source_path)
         cached = self._prompt_wav_cache.get(prompt_path)
         if cached and Path(cached).is_file():

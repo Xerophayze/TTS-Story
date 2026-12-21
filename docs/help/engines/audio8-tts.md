@@ -1,6 +1,6 @@
 # Audio8 TTS
 
-Audio8 TTS is a compact local 0.6B-parameter model that produces 44.1 kHz speech and supports zero-shot voice cloning. TTS-Story uses the Apache-2.0 `Audio8/Audio8-TTS-Preview-0.6b` release by default.
+Audio8 TTS is a compact local 0.6B-parameter model that produces 44.1 kHz speech and supports zero-shot voice cloning. TTS-Story uses the Apache-2.0 `Edge0/Audio8-TTS-Realistic-Air` release by default.
 
 ## Install and first use
 
@@ -18,7 +18,7 @@ For best results, use a clean sample with no music, echo, overlapping speech, cl
 
 ## Settings
 
-- **Model:** the official 0.6B preview model by default
+- **Model:** Realistic Air by default; select `Audio8/Audio8-TTS-Preview-0.6b` for previous projects
 - **Device and Precision:** Auto selects CUDA/BF16 when available and CPU/FP32 otherwise
 - **Preferred chunk size (chars):** 140 characters by default. This is a quality target, not a forced sentence break.
 - **Sentence Hard Limit:** 400 characters by default. Complete sentences stay intact up to this ceiling; longer sentences split at punctuation or clause boundaries where possible.
@@ -38,9 +38,9 @@ Reference conditioning, speaker FX, pause markers, progress reporting, review, r
 
 ## Languages and limitations
 
-The preview is recommended for Cantonese, Chinese, Dutch, English, French, German, Italian, Japanese, Korean, Polish, and Spanish. It remains a preview checkpoint; noisy or inaccurate references can reduce stability and speaker similarity.
+Realistic Air supports 23 languages. Use a clean single-speaker reference with an accurate transcript. The isolated Transformers worker downloads a pinned revision and skips the separate llama.cpp weights.
 
 ## Authoritative references
 
 - [Audio8 TTS official repository](https://github.com/Audio8-AI/Audio8_TTS)
-- [Audio8 TTS Preview 0.6B model card](https://huggingface.co/Audio8/Audio8-TTS-Preview-0.6b)
+- [Audio8 Realistic Air model card](https://huggingface.co/Edge0/Audio8-TTS-Realistic-Air)

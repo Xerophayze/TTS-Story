@@ -1,4 +1,4 @@
-"""Audio8 TTS Preview adapter for isolated zero-shot voice cloning."""
+"""Audio8 Realistic Air and legacy Preview adapter for isolated zero-shot cloning."""
 from __future__ import annotations
 
 import gc
@@ -33,6 +33,7 @@ ROOT = Path(__file__).resolve().parents[2]
 VOICE_PROMPT_DIR = ROOT / "data" / "voice_prompts"
 TRANSCRIPTS_FILE = VOICE_PROMPT_DIR / "transcripts.json"
 SUPPORTED_LANGUAGES = ["yue", "zh", "nl", "en", "fr", "de", "it", "ja", "ko", "pl", "es"]
+AIR_LANGUAGES = SUPPORTED_LANGUAGES + ["ar", "fi", "hi", "id", "ms", "no", "pt", "ru", "sv", "th", "tr", "vi"]
 
 
 class Audio8TTSEngine(TtsEngineBase):
@@ -49,7 +50,7 @@ class Audio8TTSEngine(TtsEngineBase):
         self,
         *,
         device: str = "auto",
-        model_id: str = "Audio8/Audio8-TTS-Preview-0.6b",
+        model_id: str = "Edge0/Audio8-TTS-Realistic-Air",
         dtype: str = "auto",
         temperature: float = 0.8,
         top_p: float = 0.95,
@@ -66,6 +67,8 @@ class Audio8TTSEngine(TtsEngineBase):
         self.device = self._resolve_device(device)
         self.dtype = self._resolve_dtype(dtype)
         self.model_id = model_id
+        if model_id == "Edge0/Audio8-TTS-Realistic-Air":
+            self.capabilities = EngineCapabilities(supports_voice_cloning=True, supported_languages=AIR_LANGUAGES)
         self.temperature = max(0.01, float(temperature))
         self.top_p = min(1.0, max(0.01, float(top_p)))
         self.top_k = max(0, int(top_k))
@@ -329,6 +332,16 @@ class Audio8TTSEngine(TtsEngineBase):
     def _ensure_model(model_id: str) -> Path:
         model_root = Path(os.environ.get("TTS_STORY_ENGINE_MODEL_ROOT") or ROOT / "engines" / "audio8_tts" / "models")
         destination = model_root / model_id.replace("/", "_")
+        if model_id == "Edge0/Audio8-TTS-Realistic-Air":
+            # This snapshot also ships a separate, multi-GB llama.cpp runtime.
+            revision = "6bf7a980759d8022a66922ee975dab99229a2dd9"
+            destination = destination / revision
+            marker = destination / ".complete"
+            if not marker.is_file():
+                snapshot_download(repo_id=model_id, revision=revision, local_dir=str(destination),
+                                  ignore_patterns=["llama-cpp/*", "assets/*", "*.jpeg"])
+                marker.touch()
+            return destination
         if not destination.exists() or not any(destination.iterdir()):
             destination.mkdir(parents=True, exist_ok=True)
             snapshot_download(repo_id=model_id, local_dir=str(destination))

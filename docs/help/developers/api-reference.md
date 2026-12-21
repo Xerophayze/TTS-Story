@@ -75,7 +75,9 @@ with call("GET", f"/api/download/{job_id}", stream=True) as audio:
 
 `POST /api/generate` queues work rather than returning audio. Optional settings include `split_by_chapter`, `section_headings`, and (when splitting) `generate_full_story`. Untagged text uses the `default` voice assignment. Each tagged speaker can have its own assignment. `POST /api/preview` accepts a short `text`, `tts_engine`, `voice`, and optional `lang_code`; decode `audio_base64` as WAV. Previewing through a paid provider can incur a charge.
 
-## Use a Qwen-designed voice in an integration
+## Use a Qwen or VoxCPM2 designed voice in an integration
+
+For VoxCPM2, use the same workflow below with `/api/voxcpm/voice-design/` instead of `/api/qwen3/voice-design/` for preview, task polling and save. Send `text` and `instruct` (or `voice_design_prompt` or `voice_type`), optionally a numeric `seed`. Save with a `name`, the returned `result.preview_text` as `text` and `result.audio_base64` as `audio_base64`. The approval and sample endpoints are shared.
 
 1. Generate and save an audition with Qwen Voice Design through the app, or use `POST /api/qwen3/voice-design/preview` with `text` and voice design `instruct`. Poll `GET /api/qwen3/voice-design/tasks/<job_id>` until `completed`, then send the audition's `result.audio_base64` as `audio_base64`, `result.cleanup_applied` as `cleanup_applied`, the original `text`, and a `name` to `POST /api/qwen3/voice-design/save`. Poll the save job in the same way. `GET /api/designed-voices?status=pending` lists unreviewed samples. Omit `status` for approved/available voices, or use `rejected` or `all`.
 2. Use the returned `voice_code` (prefixed with `designed_`) in `GET /api/designed-voices/<voice_code>` for metadata and `GET /api/designed-voices/<voice_code>/sample` for WAV bytes, including before approval.

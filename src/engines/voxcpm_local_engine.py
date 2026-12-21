@@ -1,4 +1,4 @@
-"""Local  VoxCPM 1.5 engine adapter."""
+"""VoxCPM2 voice design/directed cloning and legacy 1.5 continuation."""
 from __future__ import annotations
 
 import gc
@@ -19,6 +19,7 @@ except ImportError:  # Core-only installs do not include local engine runtimes.
 
 from .base import EngineCapabilities, TtsEngineBase, VoiceAssignment
 from ..audio_effects import AudioPostProcessor, VoiceFXSettings
+from ..voice_directions import compose_voice_direction
 
 logger = logging.getLogger(__name__)
 
@@ -35,14 +36,6 @@ except ImportError:  # pragma: no cover - optional dependency
     snapshot_download = None  # type: ignore[assignment]
     VOXCPM_AVAILABLE = False
 
-# Try to import SenseVoice for automatic transcription
-try:
-    from funasr import AutoModel as FunASRAutoModel
-    SENSEVOICE_AVAILABLE = True
-except ImportError:
-    FunASRAutoModel = None  # type: ignore[assignment]
-    SENSEVOICE_AVAILABLE = False
-
 
 class VoxCPMLocalEngine(TtsEngineBase):
     """Offline VoxCPM engine with voice cloning support."""
@@ -51,18 +44,18 @@ class VoxCPMLocalEngine(TtsEngineBase):
     capabilities = EngineCapabilities(
         supports_voice_cloning=True,
         supports_emotion_tags=True,
-        supported_languages=["en", "zh"],
+        supported_languages="zh en ar my da nl fi fr de el he hi id it ja km ko lo ms no pl pt ru es sw sv tl th tr vi".split(),
     )
 
     def __init__(
         self,
         *,
         device: str = "auto",
-        model_id: str = "openbmb/VoxCPM1.5",
+        model_id: str = "openbmb/VoxCPM2",
         default_prompt: Optional[str] = None,
         default_prompt_text: Optional[str] = None,
         cfg_value: float = 2.0,  # Lower CFG for stability - high values cause artifacts/skips
-        inference_timesteps: int = 32,  # More steps = smoother audio, fewer artifacts
+        inference_timesteps: int = 10,
         normalize: bool = True,  # Enable text normalization for numbers/abbreviations
         denoise: bool = False,
     ):
@@ -84,16 +77,21 @@ class VoxCPMLocalEngine(TtsEngineBase):
         local_model_dir.mkdir(parents=True, exist_ok=True)
         model_path = local_model_dir / model_id.replace("/", "_")
 
-        if not model_path.exists() or not any(model_path.iterdir()):
+        if not all((model_path / filename).is_file() for filename in
+                   ("config.json", "model.safetensors", "audiovae.pth", "tokenizer.json")):
             logger.info("Downloading VoxCPM model to %s (this may take a few minutes)...", model_path)
             snapshot_download(
                 repo_id=model_id,
                 local_dir=str(model_path),
-                local_dir_use_symlinks=False,
             )
 
-        # VoxCPM handles device placement internally during from_pretrained
-        self.model = VoxCPM.from_pretrained(str(model_path))
+        architecture = json.loads((model_path / "config.json").read_text(encoding="utf-8")).get("architecture", "")
+        self.is_v2 = architecture.lower() == "voxcpm2"
+        if not self.is_v2:
+            self.capabilities = EngineCapabilities(supports_voice_cloning=True, supported_languages=["en", "zh"])
+        self.model = VoxCPM.from_pretrained(
+            str(model_path), device=resolved_device, load_denoiser=denoise, optimize=False,
+        )
 
         self.device = resolved_device
         self.model_id = model_id
@@ -118,7 +116,30 @@ class VoxCPMLocalEngine(TtsEngineBase):
         try:
             return int(self.model.tts_model.sample_rate)
         except Exception:
-            return 44100
+            return 48000 if self.is_v2 else 44100
+
+    def _render(self, text, prompt_path, prompt_text, instruction=""):
+        options = dict(cfg_value=self.cfg_value, inference_timesteps=self.inference_timesteps,
+                       normalize=self.normalize, denoise=self.denoise)
+        if self.is_v2:
+            # The model expects a single parenthesized prefix. Normalize speech
+            # separately so the text normalizer cannot strip the control syntax.
+            cue = re.sub(r"\s+", " ", re.sub(r"[()（）]", " ", instruction)).strip()
+            if cue:
+                if self.normalize:
+                    from voxcpm.utils.text_normalize import TextNormalizer
+                    if self.model.text_normalizer is None:
+                        self.model.text_normalizer = TextNormalizer()
+                    text = self.model.text_normalizer.normalize(text)
+                options["normalize"] = False
+                text = f"({cue}){text}"
+            return self.model.generate(text=text, reference_wav_path=prompt_path, **options)
+        if prompt_path and not prompt_text:
+            prompt_text = self._transcribe_audio(prompt_path)
+            if not prompt_text:
+                raise ValueError("VoxCPM 1.5 needs a reference transcript. Add one or use VoxCPM2.")
+        return self.model.generate(text=text, prompt_wav_path=prompt_path,
+                                   prompt_text=prompt_text if prompt_path else None, **options)
 
     def generate_audio(
         self,
@@ -132,23 +153,17 @@ class VoxCPMLocalEngine(TtsEngineBase):
         **_kwargs,
     ) -> np.ndarray:
         """Single-clip synthesis for preview use (skips SoX post-processing)."""
-        prompt_path = audio_prompt_path or self.default_prompt
-        prompt_text = self.default_prompt_text
+        design = _kwargs.get("design_instruction")
+        if design and not self.is_v2:
+            raise ValueError("Voice design requires VoxCPM2.")
+        prompt_path = None if design else (audio_prompt_path or self.default_prompt)
+        prompt_text = _kwargs.get("prompt_text") or self.default_prompt_text
         if prompt_path:
             prompt_path = self._resolve_prompt_path(prompt_path)
-        if prompt_path and not prompt_text:
-            prompt_text = self._transcribe_audio(prompt_path)
-            if not prompt_text:
-                prompt_path = None
-        wav = self.model.generate(
-            text=text,
-            prompt_wav_path=prompt_path,
-            prompt_text=prompt_text,
-            cfg_value=self.cfg_value,
-            inference_timesteps=self.inference_timesteps,
-            normalize=self.normalize,
-            denoise=self.denoise,
-        )
+        instruction = design or compose_voice_direction(_kwargs.get("extra"), _kwargs.get("delivery_instruction"))
+        if design and _kwargs.get("seed") is not None:
+            torch.manual_seed(int(_kwargs["seed"]))
+        wav = self._render(text, prompt_path, prompt_text, instruction)
         audio = np.asarray(wav, dtype=np.float32)
         max_val = np.abs(audio).max()
         if max_val > 0:
@@ -182,7 +197,8 @@ class VoxCPMLocalEngine(TtsEngineBase):
         # Stamp each segment with its narrative order_index before any grouping
         # so filenames always reflect playback order regardless of processing order.
         _order = 0
-        for seg in segments:
+        for original_index, seg in enumerate(segments):
+            seg["_original_segment_index"] = original_index
             seg["_chunk_order_start"] = _order
             _order += len(seg.get("chunks") or [])
         total_chunks_count = _order
@@ -203,6 +219,8 @@ class VoxCPMLocalEngine(TtsEngineBase):
             speaker = segment["speaker"]
             chunks = segment["chunks"]
             assignment = self._voice_assignment_for(voice_config, speaker)
+            delivery = segment.get("delivery_instruction") or segment.get("emotion") or ""
+            assignment.extra["delivery_instruction"] = delivery
             logger.info(
                 "VoxCPM segment %s/%s speaker=%s voice_prompt=%s",
                 seg_idx + 1,
@@ -227,7 +245,8 @@ class VoxCPMLocalEngine(TtsEngineBase):
                     chunk_meta = {
                         "speaker": speaker,
                         "text": chunk_text,
-                        "segment_index": seg_idx,
+                        "segment_index": segment["_original_segment_index"],
+                        "delivery_instruction": delivery,
                         "chunk_index": chunk_idx,
                         "order_index": order_index,
                     }
@@ -267,7 +286,7 @@ class VoxCPMLocalEngine(TtsEngineBase):
             audio_prompt_path=payload.get("audio_prompt_path"),
             fx_payload=payload.get("fx"),
             speed_override=payload.get("speed"),
-            extra=payload.get("extra") or {},
+            extra=dict(payload.get("extra") or {}),
         )
 
     def _resolve_prompt_path(self, prompt_path: Optional[str]) -> Optional[str]:
@@ -345,7 +364,9 @@ class VoxCPMLocalEngine(TtsEngineBase):
             logger.info("Using cached transcript for %s", Path(audio_path).name)
             return self._transcript_cache[cache_key]
 
-        if not SENSEVOICE_AVAILABLE:
+        try:
+            from funasr import AutoModel as FunASRAutoModel
+        except ImportError:
             logger.warning("SenseVoice (funasr) not available for automatic transcription. "
                           "Install with: pip install funasr")
             return None
@@ -392,18 +413,6 @@ class VoxCPMLocalEngine(TtsEngineBase):
             prompt_path = self._resolve_prompt_path(prompt_path)
             prompt_path, temp_mp3_conv = convert_mp3_to_wav_if_needed(prompt_path)
 
-        # VoxCPM requires BOTH prompt_wav_path and prompt_text, or NEITHER
-        # If we have a prompt audio but no transcript, try automatic transcription
-        if prompt_path and not prompt_text:
-            logger.info("No transcript provided for reference audio, attempting automatic transcription...")
-            prompt_text = self._transcribe_audio(prompt_path)
-            if not prompt_text:
-                logger.warning(
-                    "VoxCPM voice cloning requires a transcript (prompt_text) for the reference audio. "
-                    "Auto-transcription failed. Falling back to no voice cloning."
-                )
-                prompt_path = None
-
         temp_prompt = None
         try:
             if prompt_path and fx_settings:
@@ -415,17 +424,8 @@ class VoxCPMLocalEngine(TtsEngineBase):
                     else:
                         fx_settings = None
 
-            logger.info("VoxCPM generating: text=%r prompt_path=%s prompt_text=%s",
-                        text[:50], prompt_path, prompt_text[:30] if prompt_text else None)
-            wav = self.model.generate(
-                text=text,
-                prompt_wav_path=prompt_path,
-                prompt_text=prompt_text,
-                cfg_value=self.cfg_value,
-                inference_timesteps=self.inference_timesteps,
-                normalize=self.normalize,
-                denoise=self.denoise,
-            )
+            cue = compose_voice_direction(assignment.extra, assignment.extra.get("delivery_instruction"))
+            wav = self._render(text, prompt_path, prompt_text, cue)
         finally:
             if temp_prompt:
                 Path(temp_prompt).unlink(missing_ok=True)

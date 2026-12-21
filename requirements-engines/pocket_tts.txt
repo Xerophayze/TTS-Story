@@ -1,1 +1,1 @@
-pocket-tts==1.0.3
+pocket-tts[audio]==4.0.1

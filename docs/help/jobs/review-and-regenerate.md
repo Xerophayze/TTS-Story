@@ -38,7 +38,7 @@ Changing an engine can expose a different kind of voice selector. A built-in voi
 
 Expand a speaker to edit **Character Profile**, **Voice Type**, and **Voice Design Prompt**. Click **Save Speaker Properties** before regenerating. These edits belong to this production, persist when review is reopened, and do not change the source project or existing audio automatically. New jobs capture these fields from the Generate page; older jobs may show empty fields that you can fill manually.
 
-For local Breeze and Breeze API, the saved **Voice Type** is prepended to each chunk's **Voice Direction** during synthesis. For example, `High-pitched, squeaky, comically pompous.` plus `Delivered with theatrical mystery and importance.` becomes one instruction. Keep the stable identity in Voice Type and the changing delivery in the chunk field. Clearing Voice Type removes the prefix. Character Profile and Voice Design Prompt are not prepended.
+For VoxCPM2, local Breeze and Breeze API, the saved **Voice Type** is prepended to each chunk's **Voice Direction** during synthesis. For example, `High-pitched, squeaky, comically pompous.` plus `Delivered with theatrical mystery and importance.` becomes one instruction. Keep the stable identity in Voice Type and the changing delivery in the chunk field. Clearing Voice Type removes the prefix. Character Profile and Voice Design Prompt are not prepended.
 
 The speaker-level controls can apply a selected engine, voice, speed, pitch, and leading/trailing silence across that speaker's chunks. **Regenerate all** queues each affected chunk; it can consume substantial local processing time or cloud quota.
 

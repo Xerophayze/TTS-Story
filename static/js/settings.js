@@ -228,8 +228,9 @@ function renderEngineSetupStatus() {
             const repairButton = document.createElement('button');
             repairButton.type = 'button';
             repairButton.className = 'btn btn-ghost';
-            repairButton.dataset.idleLabel = 'Repair';
-            repairButton.textContent = 'Repair';
+            repairButton.dataset.idleLabel = ['kitten_tts', 'voxcpm_local', 'audio8_tts', 'pocket_tts', 'dots_tts']
+                .includes(repairTarget) ? 'Update / Repair' : 'Repair';
+            repairButton.textContent = repairButton.dataset.idleLabel;
             repairButton.dataset.installEngine = repairTarget;
             repairButton.addEventListener('click', () => {
                 if (!confirm('Repair re-runs this engine\'s installer and may download its runtime again. Continue?')) return;
@@ -2580,7 +2581,7 @@ function applySettings(settings) {
     // VoxCPM Local settings
     const voxcpmModel = document.getElementById('voxcpm-local-model-id');
     if (voxcpmModel) {
-        voxcpmModel.value = settings.voxcpm_local_model_id || 'openbmb/VoxCPM1.5';
+        voxcpmModel.value = settings.voxcpm_local_model_id || 'openbmb/VoxCPM2';
     }
     const voxcpmChunkSize = document.getElementById('voxcpm-chunk-size');
     if (voxcpmChunkSize) {
@@ -2604,7 +2605,7 @@ function applySettings(settings) {
     }
     const voxcpmSteps = document.getElementById('voxcpm-local-steps');
     if (voxcpmSteps) {
-        voxcpmSteps.value = settings.voxcpm_local_inference_timesteps ?? 20;
+        voxcpmSteps.value = settings.voxcpm_local_inference_timesteps ?? 10;
     }
     const voxcpmNormalize = document.getElementById('voxcpm-local-normalize');
     if (voxcpmNormalize) {
@@ -2725,7 +2726,12 @@ function applySettings(settings) {
     // Pocket TTS settings
     const pocketVariant = document.getElementById('pocket-tts-model-variant');
     if (pocketVariant) {
-        pocketVariant.value = settings.pocket_tts_model_variant || 'b6369a24';
+        const variant = settings.pocket_tts_model_variant || 'english';
+        const selected = variant === 'b6369a24' ? 'english' : variant;
+        if (![...pocketVariant.options].some(o => o.value === selected)) {
+            pocketVariant.add(new Option(selected, selected));
+        }
+        pocketVariant.value = selected;
     }
     setElementValue('pocket-tts-huggingface-token', settings.huggingface_token || '');
     const pocketChunkSize = document.getElementById('pocket-tts-chunk-size');
@@ -2734,7 +2740,7 @@ function applySettings(settings) {
     }
     const pocketTemp = document.getElementById('pocket-tts-temp');
     if (pocketTemp) {
-        pocketTemp.value = settings.pocket_tts_temp ?? 0.7;
+        pocketTemp.value = settings.pocket_tts_temp ?? 0.3;
     }
     const pocketSteps = document.getElementById('pocket-tts-steps');
     if (pocketSteps) {
@@ -2768,11 +2774,20 @@ function applySettings(settings) {
     // KittenTTS settings
     const kittenModelId = document.getElementById('kitten-tts-model-id');
     if (kittenModelId) {
-        kittenModelId.value = settings.kitten_tts_model_id || 'KittenML/kitten-tts-mini-0.8';
+        kittenModelId.value = settings.kitten_tts_model_id || 'KittenML/kitten-tts-2-nano';
     }
     const kittenVoice = document.getElementById('kitten-tts-default-voice');
-    if (kittenVoice) {
-        kittenVoice.value = settings.kitten_tts_default_voice || 'Jasper';
+    if (kittenVoice && kittenModelId) {
+        window.kittenActiveModel = kittenModelId.value;
+        const refreshKitten = preferred => {
+            kittenVoice.replaceChildren();
+            for (const [lang, names] of Object.entries(kittenVoiceGroups(kittenModelId.value))) {
+                for (const name of names) kittenVoice.add(new Option(`${name} · ${lang.toUpperCase()}`, name));
+            }
+            if ([...kittenVoice.options].some(o => o.value === preferred)) kittenVoice.value = preferred;
+        };
+        refreshKitten(settings.kitten_tts_default_voice);
+        kittenModelId.onchange = () => refreshKitten(kittenVoice.value);
     }
     const kittenChunkSize = document.getElementById('kitten-tts-chunk-size');
     if (kittenChunkSize) {
@@ -2857,6 +2872,13 @@ function applySettings(settings) {
     const dotsModelId = document.getElementById('dots-tts-model-id');
     if (dotsModelId) {
         dotsModelId.value = settings.dots_tts_model_id || 'rednote-hilab/dots.tts-soar';
+        dotsModelId.onchange = () => {
+            for (const id of ['num-steps', 'guidance-scale', 'speaker-scale']) {
+                const input = document.getElementById('dots-tts-' + id);
+                if (input) input.disabled = dotsModelId.value === 'dots-studio/dots.tts-mf-2steps';
+            }
+        };
+        dotsModelId.onchange();
     }
     const dotsChunkSize = document.getElementById('dots-tts-chunk-size');
     if (dotsChunkSize) {
@@ -2912,7 +2934,7 @@ function applySettings(settings) {
     }
 
     const audio8Values = {
-        'audio8-tts-model-id': settings.audio8_tts_model_id || 'Audio8/Audio8-TTS-Preview-0.6b',
+        'audio8-tts-model-id': settings.audio8_tts_model_id || 'Edge0/Audio8-TTS-Realistic-Air',
         'audio8-tts-device': settings.audio8_tts_device || 'auto',
         'audio8-tts-dtype': settings.audio8_tts_dtype || 'auto',
         'audio8-tts-temperature': settings.audio8_tts_temperature ?? 0.8,
@@ -3180,10 +3202,10 @@ async function saveSettings() {
             const value = parseFloat(document.getElementById('omnivoice-duration-safety-margin')?.value);
             return Number.isFinite(value) ? Math.max(0, Math.min(value, 2)) : 0.25;
         })(),
-        pocket_tts_model_variant: document.getElementById('pocket-tts-model-variant')?.value || 'b6369a24',
+        pocket_tts_model_variant: document.getElementById('pocket-tts-model-variant')?.value || 'english',
         huggingface_token: document.getElementById('pocket-tts-huggingface-token')?.value?.trim() || '',
         pocket_tts_chunk_size: parseInt(document.getElementById('pocket-tts-chunk-size')?.value, 10) || 450,
-        pocket_tts_temp: parseFloat(document.getElementById('pocket-tts-temp')?.value) || 0.7,
+        pocket_tts_temp: parseFloat(document.getElementById('pocket-tts-temp')?.value) || 0.3,
         pocket_tts_lsd_decode_steps: parseInt(document.getElementById('pocket-tts-steps')?.value, 10) || 1,
         pocket_tts_noise_clamp: (() => {
             const raw = document.getElementById('pocket-tts-noise-clamp')?.value?.trim();
@@ -3206,8 +3228,8 @@ async function saveSettings() {
             const parsed = parseInt(raw, 10);
             return Number.isFinite(parsed) ? parsed : null;
         })(),
-        kitten_tts_model_id: document.getElementById('kitten-tts-model-id')?.value || 'KittenML/kitten-tts-mini-0.8',
-        kitten_tts_default_voice: document.getElementById('kitten-tts-default-voice')?.value || 'Jasper',
+        kitten_tts_model_id: document.getElementById('kitten-tts-model-id')?.value || 'KittenML/kitten-tts-2-nano',
+        kitten_tts_default_voice: document.getElementById('kitten-tts-default-voice')?.value || 'Eleanor',
         kitten_tts_chunk_size: parseInt(document.getElementById('kitten-tts-chunk-size')?.value, 10) || 300,
         index_tts_model_version: document.getElementById('index-tts-model-version')?.value || 'IndexTTS-2.5',
         index_tts_emotion_enabled: document.getElementById('index-tts-emotion-enabled')?.checked ?? true,
@@ -3248,7 +3270,7 @@ async function saveSettings() {
         dots_tts_normalize_text: document.getElementById('dots-tts-normalize-text')?.checked ?? false,
         dots_tts_optimize: document.getElementById('dots-tts-optimize')?.checked ?? false,
         dots_tts_allow_xvector_only: document.getElementById('dots-tts-allow-xvector-only')?.checked ?? false,
-        audio8_tts_model_id: document.getElementById('audio8-tts-model-id')?.value || 'Audio8/Audio8-TTS-Preview-0.6b',
+        audio8_tts_model_id: document.getElementById('audio8-tts-model-id')?.value || 'Edge0/Audio8-TTS-Realistic-Air',
         audio8_tts_device: document.getElementById('audio8-tts-device')?.value || 'auto',
         audio8_tts_dtype: document.getElementById('audio8-tts-dtype')?.value || 'auto',
         audio8_tts_temperature: parseFloat(document.getElementById('audio8-tts-temperature')?.value) || 0.8,
@@ -3310,6 +3332,14 @@ async function saveSettings() {
                 try { sessionStorage.setItem('ttsStoryRemoteAdminToken', remoteToken); } catch (_) {}
             }
             settingsNotify('Settings saved', 'success');
+            const kittenModel = document.getElementById('kitten-tts-model-id')?.value;
+            if (kittenModel && kittenModel !== window.kittenActiveModel) {
+                window.kittenActiveModel = kittenModel;
+                if (document.getElementById('job-tts-engine')?.value === 'kitten_tts') {
+                    populateVoiceSelects();
+                    populateDefaultVoiceSelect();
+                }
+            }
             window.refreshGeminiCatalogAfterSettingsSave?.();
             if (typeof loadOpenAITtsCatalog === 'function') void loadOpenAITtsCatalog(true);
             // Refresh status bar - loadHealthStatus is defined in main.js
@@ -3440,12 +3470,12 @@ async function resetSettings() {
         llm_local_api_key: '',
         llm_local_timeout: 120,
         tts_engine: 'kokoro',
-        voxcpm_local_model_id: 'openbmb/VoxCPM1.5',
+        voxcpm_local_model_id: 'openbmb/VoxCPM2',
         voxcpm_local_device: 'auto',
         voxcpm_local_default_prompt: '',
         voxcpm_local_default_prompt_text: '',
         voxcpm_local_cfg_value: 2.5,
-        voxcpm_local_inference_timesteps: 20,
+        voxcpm_local_inference_timesteps: 10,
         voxcpm_local_normalize: true,
         voxcpm_local_denoise: false,
         qwen3_custom_model_id: 'Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice',
@@ -3476,9 +3506,9 @@ async function resetSettings() {
         omnivoice_design_default_instruct: '',
         omnivoice_post_process: true,
         omnivoice_duration_safety_margin: 0.25,
-        pocket_tts_model_variant: 'b6369a24',
+        pocket_tts_model_variant: 'english',
         huggingface_token: '',
-        pocket_tts_temp: 0.7,
+        pocket_tts_temp: 0.3,
         pocket_tts_lsd_decode_steps: 1,
         pocket_tts_noise_clamp: null,
         pocket_tts_eos_threshold: -4.0,
@@ -3500,7 +3530,7 @@ async function resetSettings() {
         dots_tts_normalize_text: false,
         dots_tts_optimize: false,
         dots_tts_allow_xvector_only: false,
-        audio8_tts_model_id: 'Audio8/Audio8-TTS-Preview-0.6b',
+        audio8_tts_model_id: 'Edge0/Audio8-TTS-Realistic-Air',
         audio8_tts_device: 'auto',
         audio8_tts_dtype: 'auto',
         audio8_tts_temperature: 0.8,

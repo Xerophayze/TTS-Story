@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 
-DEFAULT_MODEL_ID = "KittenML/kitten-tts-mini-0.8"
+DEFAULT_MODEL_ID = "KittenML/kitten-tts-2-nano"
 DEFAULT_CACHE_DIR = Path(__file__).resolve().parents[1] / "models" / "kitten_tts"
 
 
@@ -28,7 +28,7 @@ def main() -> int:
     print(f"Prefetching KittenTTS model: {args.model_id}")
     print(f"KittenTTS cache: {cache_dir}")
 
-    from kittentts import KittenTTS
+    from kittenml import KittenTTS
 
     KittenTTS(args.model_id, cache_dir=str(cache_dir))
     print("KittenTTS model cache ready.")

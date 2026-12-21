@@ -298,9 +298,9 @@
     {
       "id": "engine-voxcpm",
       "file": "engines/voxcpm.md",
-      "title": "VoxCPM 1.5",
-      "summary": "Use local English or Chinese voice cloning with automatic reference transcription and quality controls.",
-      "keywords": ["VoxCPM", "voice clone", "English", "Chinese", "CFG", "timesteps"],
+      "title": "VoxCPM2",
+      "summary": "Design voices and guide each line of a clone without a reference transcript.",
+      "keywords": ["VoxCPM", "voice design", "directed cloning", "voice clone", "direction", "CFG", "timesteps"],
       "related": ["voice-prompts", "performance-tuning", "engine-overview"],
       "engine_ids": ["voxcpm_local"]
     },
@@ -308,7 +308,7 @@
       "id": "engine-pocket-tts",
       "file": "engines/pocket-tts.md",
       "title": "Pocket TTS: Presets and Voice Clone",
-      "summary": "Generate locally on CPU with preset English voices or a reference recording.",
+      "summary": "Generate locally on CPU in seven languages using presets or a reference recording.",
       "keywords": ["Pocket TTS", "CPU", "preset", "voice clone", "threads"],
       "related": ["voice-prompts", "performance-tuning", "engine-kitten-tts"],
       "engine_ids": ["pocket_tts", "pocket_tts_preset"]
@@ -334,9 +334,9 @@
     {
       "id": "engine-kitten-tts",
       "file": "engines/kitten-tts.md",
-      "title": "KittenTTS",
-      "summary": "Use a lightweight CPU engine with eight built-in voices and minimal setup.",
-      "keywords": ["KittenTTS", "CPU", "lightweight", "built-in", "Jasper", "Bella"],
+      "title": "Kitten TTS 2 Nano",
+      "summary": "Use a lightweight CPU engine with 37 preset voices across eight languages.",
+      "keywords": ["KittenTTS", "Nano", "CPU", "lightweight", "built-in", "Eleanor", "Jasper", "Bella"],
       "related": ["engine-pocket-tts", "performance-tuning", "choose-engine"],
       "engine_ids": ["kitten_tts"]
     },
@@ -362,7 +362,7 @@
       "id": "engine-audio8-tts",
       "file": "engines/audio8-tts.md",
       "title": "Audio8 TTS",
-      "summary": "Run the compact multilingual Audio8 0.6B model with transcript-conditioned zero-shot voice cloning.",
+      "summary": "Use Audio8 Realistic Air for multilingual voice cloning with an exact reference transcript.",
       "keywords": ["Audio8", "0.6B", "voice clone", "transcript", "44.1 kHz", "multilingual"],
       "related": ["voice-prompts", "gpu-cpu-errors", "performance-tuning"],
       "engine_ids": ["audio8_tts"]

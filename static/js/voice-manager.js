@@ -442,7 +442,7 @@ function setupQwenVoiceCreation() {
 
 function getActiveVoiceCreationDesignEngine() {
     const active = document.querySelector('#voice-creation-engine-toggle [data-voice-engine].active')?.dataset?.voiceEngine;
-    return active === 'breeze' ? 'breeze' : 'qwen3';
+    return ['breeze', 'voxcpm'].includes(active) ? active : 'qwen3';
 }
 
 async function loadQwenVoiceLanguages(engine = getActiveVoiceCreationDesignEngine()) {
@@ -452,6 +452,10 @@ async function loadQwenVoiceLanguages(engine = getActiveVoiceCreationDesignEngin
         const previous = select.value;
         select.innerHTML = '<option value="English">English</option><option value="Chinese">Chinese</option>';
         select.value = ['English', 'Chinese'].includes(previous) ? previous : 'English';
+        return;
+    }
+    if (engine === 'voxcpm') {
+        select.replaceChildren(new Option('Auto · from sample text', 'Auto'));
         return;
     }
     try {
@@ -600,7 +604,8 @@ async function saveQwenVoicePrompt() {
                 gender,
                 language,
                 description,
-                text,
+                text: engine === 'voxcpm' ? (previewResult.preview_text || text) : text,
+                approval_status: engine === 'voxcpm' ? 'approved' : undefined,
                 instruct,
                 audio_base64: qwenVoicePreview.audio_base64,
                 engine,
@@ -2769,21 +2774,23 @@ function getVoiceInfo(voiceName) {
 }
 
 // ---------------------------------------------------------------------------
-// Voice Creation engine toggle (Qwen3 / Breeze / OmniVoice)
+// Voice Creation engine toggle (Qwen3 / Breeze / VoxCPM2 / OmniVoice)
 
 function setupVoiceCreationEngineToggle() {
     const qwen3Btn = document.getElementById('voice-creation-qwen3-btn');
     const breezeBtn = document.getElementById('voice-creation-breeze-btn');
+    const voxBtn = document.getElementById('voice-creation-voxcpm-btn');
     const omniBtn = document.getElementById('voice-creation-omnivoice-btn');
     const qwen3Fields = document.getElementById('voice-creation-qwen3-fields');
     const omniFields = document.getElementById('voice-creation-omnivoice-fields');
-    if (!qwen3Btn || !breezeBtn || !omniBtn) return;
+    if (!qwen3Btn || !breezeBtn || !voxBtn || !omniBtn) return;
 
     const activate = engine => {
         qwen3Btn.classList.toggle('active', engine === 'qwen3');
         breezeBtn.classList.toggle('active', engine === 'breeze');
         omniBtn.classList.toggle('active', engine === 'omnivoice');
-        [qwen3Btn, breezeBtn, omniBtn].forEach(btn => {
+        voxBtn.classList.toggle('active', engine === 'voxcpm');
+        [qwen3Btn, breezeBtn, voxBtn, omniBtn].forEach(btn => {
             btn.setAttribute('aria-pressed', btn.classList.contains('active') ? 'true' : 'false');
         });
         if (qwen3Fields) qwen3Fields.style.display = engine === 'omnivoice' ? 'none' : '';
@@ -2805,11 +2812,13 @@ function setupVoiceCreationEngineToggle() {
 
     qwen3Btn.addEventListener('click', () => activate('qwen3'));
     breezeBtn.addEventListener('click', () => activate('breeze'));
+    voxBtn.addEventListener('click', () => activate('voxcpm'));
     omniBtn.addEventListener('click', () => activate('omnivoice'));
 
     document.getElementById('voice-creation-open-engine-settings')?.addEventListener('click', () => {
         const engine = getActiveVoiceCreationDesignEngine();
         if (engine === 'breeze') window.openBreezeEngineSettings?.();
+        else if (engine === 'voxcpm') window.openVoxCPMEngineSettings?.();
         else (window.openQwen3EngineSettings || window.openQwenEngineSettings)?.();
     });
 }

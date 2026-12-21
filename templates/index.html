@@ -258,16 +258,16 @@
                                 <option value="kokoro_replicate">Kokoro · Replicate</option>
                                 <option value="chatterbox_turbo_local">Chatterbox · Local GPU</option>
                                 <option value="chatterbox_turbo_replicate">Chatterbox · Replicate</option>
-                                <option value="voxcpm_local">VoxCPM 1.5 · Local GPU</option>
+                                <option value="voxcpm_local">VoxCPM2 · Local GPU</option>
                                 <option value="pocket_tts">Pocket TTS · Clone Voices</option>
                                 <option value="pocket_tts_preset">Pocket TTS · Preset Voices</option>
                                 <option value="qwen3_custom">Qwen3-TTS · Custom Voice</option>
                                 <option value="qwen3_clone">Qwen3-TTS · Voice Clone</option>
                                 <option value="omnivoice_clone">OmniVoice · Voice Clone</option>
-                                <option value="kitten_tts">KittenTTS · CPU Lightweight</option>
+                                <option value="kitten_tts">Kitten TTS 2 Nano · CPU</option>
                                 <option value="index_tts">IndexTTS · Zero-Shot Clone</option>
                                 <option value="dots_tts">Dot.TTS · Voice Clone</option>
-                                <option value="audio8_tts">Audio8 TTS · Voice Clone</option>
+                                <option value="audio8_tts">Audio8 TTS · Realistic Air</option>
                                 <option value="breeze_tts_2">Breeze TTS 2 · Design / Clone / Direction</option>
                                 <option value="azure_speech">Microsoft Azure Speech · Cloud</option>
                                 <option value="edge_tts">Microsoft Edge TTS · Experimental Cloud</option>
@@ -599,6 +599,7 @@
                             <div class="seg btn-group creation-engine-seg" id="voice-creation-engine-toggle" role="group" aria-labelledby="voice-creation-engine-label">
                                 <button type="button" class="seg-item active" data-voice-engine="qwen3" id="voice-creation-qwen3-btn" aria-pressed="true">Qwen3-TTS</button>
                                 <button type="button" class="seg-item" data-voice-engine="breeze" id="voice-creation-breeze-btn" aria-pressed="false">Breeze TTS 2</button>
+                                <button type="button" class="seg-item" data-voice-engine="voxcpm" id="voice-creation-voxcpm-btn" aria-pressed="false">VoxCPM2</button>
                                 <button type="button" class="seg-item" data-voice-engine="omnivoice" id="voice-creation-omnivoice-btn" aria-pressed="false">OmniVoice</button>
                             </div>
                             <span class="voices-toolbar-spacer" aria-hidden="true"></span>
@@ -795,16 +796,16 @@
                                         <option value="kokoro_replicate">Kokoro · Replicate</option>
                                         <option value="chatterbox_turbo_local">Chatterbox · Local GPU</option>
                                         <option value="chatterbox_turbo_replicate">Chatterbox · Replicate</option>
-                                        <option value="voxcpm_local">VoxCPM 1.5 · Local GPU</option>
+                                        <option value="voxcpm_local">VoxCPM2 · Local GPU</option>
                                         <option value="pocket_tts">Pocket TTS · Clone Voices</option>
                                         <option value="pocket_tts_preset">Pocket TTS · Preset Voices</option>
                                         <option value="qwen3_custom">Qwen3-TTS · Custom Voice</option>
                                         <option value="qwen3_clone">Qwen3-TTS · Voice Clone</option>
                                         <option value="omnivoice_clone">OmniVoice · Voice Clone</option>
-                                        <option value="kitten_tts">KittenTTS · CPU Lightweight</option>
+                                        <option value="kitten_tts">Kitten TTS 2 Nano · CPU</option>
                                         <option value="index_tts">IndexTTS · Zero-Shot Clone</option>
                                         <option value="dots_tts">Dot.TTS · Voice Clone</option>
-                                        <option value="audio8_tts">Audio8 TTS · Voice Clone</option>
+                                        <option value="audio8_tts">Audio8 TTS · Realistic Air</option>
                                         <option value="breeze_tts_2">Breeze TTS 2 · Design / Clone / Direction</option>
                                         <option value="azure_speech">Microsoft Azure Speech · Cloud</option>
                                         <option value="edge_tts">Microsoft Edge TTS · Experimental Cloud</option>
@@ -854,7 +855,7 @@
                                 <div class="engine-tab-group-buttons">
                                     <button type="button" class="engine-tab-btn active" data-engine-tab="kokoro">Kokoro</button>
                                     <button type="button" class="engine-tab-btn" data-engine-tab="chatterbox-local">Chatterbox Local</button>
-                                    <button type="button" class="engine-tab-btn" data-engine-tab="voxcpm">VoxCPM 1.5</button>
+                                    <button type="button" class="engine-tab-btn" data-engine-tab="voxcpm">VoxCPM2</button>
                                     <button type="button" class="engine-tab-btn" data-engine-tab="pocket-tts">Pocket TTS</button>
                                     <button type="button" class="engine-tab-btn" data-engine-tab="qwen3">Qwen3-TTS</button>
                                     <button type="button" class="engine-tab-btn" data-engine-tab="omnivoice">OmniVoice</button>
@@ -923,7 +924,13 @@
                                 <p class="engine-hw"><span class="ms" aria-hidden="true">memory</span>NVIDIA CUDA recommended; CPU fallback in FP32</p>
                             </div>
                             <div class="settings-form-grid">
-                                <div class="form-group"><label for="audio8-tts-model-id">Model</label><input type="text" id="audio8-tts-model-id" value="Audio8/Audio8-TTS-Preview-0.6b"></div>
+                                <div class="form-group"><label for="audio8-tts-model-id">Model</label>
+                                    <input type="text" id="audio8-tts-model-id" list="audio8-models" value="Edge0/Audio8-TTS-Realistic-Air">
+                                    <datalist id="audio8-models">
+                                        <option value="Edge0/Audio8-TTS-Realistic-Air">Realistic Air · 23 languages</option>
+                                        <option value="Audio8/Audio8-TTS-Preview-0.6b">Legacy preview</option>
+                                    </datalist>
+                                </div>
                                 <div class="form-group"><label for="audio8-tts-device">Device</label><select id="audio8-tts-device"><option value="auto">Auto</option><option value="cuda">CUDA</option><option value="cpu">CPU</option></select></div>
                                 <div class="form-group"><label for="audio8-tts-dtype">Precision</label><select id="audio8-tts-dtype"><option value="auto">Auto</option><option value="bfloat16">BF16</option><option value="float16">FP16</option><option value="float32">FP32</option></select></div>
                                 <div class="form-group"><label for="audio8-tts-default-prompt">Default reference voice (optional)</label><input type="text" id="audio8-tts-default-prompt" placeholder="data/voice_prompts/voice.wav"></div>
@@ -1667,17 +1674,21 @@
                             <div class="engine-panel-head">
                                 <span class="engine-group-label">Local engine</span>
                                 <div class="section-title-inline settings-panel-title">
-                                    <h4>VoxCPM 1.5</h4>
+                                    <h4>VoxCPM2</h4>
                                     <span class="engine-status-pill" data-engine-status-pill>Checking…</span>
                                     <button type="button" class="help-icon" data-help-id="engine-voxcpm" aria-label="Help: VoxCPM">?</button>
                                 </div>
-                                <p class="engine-desc">Expressive English/Chinese speech and voice cloning with the same voice prompts as Chatterbox. Automatic transcription can add memory overhead.</p>
-                                <p class="engine-hw"><span class="ms" aria-hidden="true">memory</span>NVIDIA CUDA recommended · about 6 GB free VRAM</p>
+                                <p class="engine-desc">Design a sample in Voices or Cast. Clone it with Voice Type and per-line directions, without a transcript. Select 1.5 for legacy continuation.</p>
+                                <p class="engine-hw"><span class="ms" aria-hidden="true">memory</span>NVIDIA CUDA recommended · about 8 GB free VRAM</p>
                             </div>
                             <div class="settings-form-grid">
                                 <div class="form-group">
                                     <label for="voxcpm-local-model-id">Model ID</label>
-                                    <input type="text" id="voxcpm-local-model-id" placeholder="openbmb/VoxCPM1.5">
+                                    <input type="text" id="voxcpm-local-model-id" list="voxcpm-models" placeholder="openbmb/VoxCPM2">
+                                    <datalist id="voxcpm-models">
+                                        <option value="openbmb/VoxCPM2">Directed cloning · 48 kHz</option>
+                                        <option value="openbmb/VoxCPM1.5">Legacy · 44.1 kHz</option>
+                                    </datalist>
                                 </div>
                                 <div class="form-group">
                                     <label for="voxcpm-chunk-size">Chunk size (chars)</label>
@@ -1696,7 +1707,7 @@
                                 <div class="form-group settings-field-wide">
                                     <label for="voxcpm-local-prompt-text">Prompt transcript</label>
                                     <input type="text" id="voxcpm-local-prompt-text" placeholder="Transcript of reference audio (auto-generated if blank)">
-                                    <small>VoxCPM auto-transcribes reference audio. Manual entry optional.</small>
+                                    <small>Only used for legacy 1.5. VoxCPM2 takes the sample directly.</small>
                                 </div>
                             </div>
                             <div class="engine-card">
@@ -1735,7 +1746,7 @@
                                     <span class="engine-status-pill" data-engine-status-pill>Checking…</span>
                                     <button type="button" class="help-icon" data-help-id="engine-pocket-tts" aria-label="Help: Pocket TTS">?</button>
                                 </div>
-                                <p class="engine-desc">English-only preset and clone voices in the current adapter. Voice prompts can be .wav/.mp3 or .safetensors; built-in voices run faster than cloning prompts.</p>
+                                <p class="engine-desc">Pocket TTS 4 · select the language or a lightweight English model. Voice prompts can be .wav/.mp3 or .safetensors; built-in voices run faster than cloning prompts.</p>
                                 <p class="engine-hw"><span class="ms" aria-hidden="true">memory</span>CPU only · 0 GB VRAM</p>
                             </div>
                             <div class="engine-card">
@@ -1768,7 +1779,14 @@
                             <div class="settings-form-grid">
                                 <div class="form-group">
                                     <label for="pocket-tts-model-variant">Model variant</label>
-                                    <input type="text" id="pocket-tts-model-variant" placeholder="b6369a24">
+                                    <select id="pocket-tts-model-variant">
+                                        {% for name in ['english', 'french', 'german', 'spanish', 'italian', 'portuguese', 'dutch'] %}
+                                        <option value="{{ name }}">{{ name|capitalize }}</option>
+                                        {% endfor %}
+                                        {% for size in [18, 7, 2] %}
+                                        <option value="english_{{ size }}m_2026-10">English · {{ size }}M (lightweight)</option>
+                                        {% endfor %}
+                                    </select>
                                 </div>
                                 <div class="form-group">
                                     <label for="pocket-tts-chunk-size">Chunk size (chars)</label>
@@ -1826,14 +1844,15 @@
                                     <span class="engine-status-pill" data-engine-status-pill>Checking…</span>
                                     <button type="button" class="help-icon" data-help-id="engine-kitten-tts" aria-label="Help: KittenTTS">?</button>
                                 </div>
-                                <p class="engine-desc">Eight English voices; model variants are approximately 25–80 MB. Setup installs the supported runtime automatically.</p>
+                                <p class="engine-desc">Kitten TTS 2 Nano · 37 voices in eight languages. The voice sets the language. Select a 0.8 model for legacy voices.</p>
                                 <p class="engine-hw"><span class="ms" aria-hidden="true">memory</span>CPU only · 0 GB VRAM</p>
                             </div>
                             <div class="settings-form-grid">
                                 <div class="form-group">
                                     <label for="kitten-tts-model-id">Model ID</label>
                                     <select id="kitten-tts-model-id">
-                                        <option value="KittenML/kitten-tts-mini-0.8">kitten-tts-mini-0.8 (recommended)</option>
+                                        <option value="KittenML/kitten-tts-2-nano">Kitten TTS 2 Nano · INT8</option>
+                                        <option value="KittenML/kitten-tts-mini-0.8">kitten-tts-mini-0.8</option>
                                         <option value="KittenML/kitten-tts-micro-0.8">kitten-tts-micro-0.8</option>
                                         <option value="KittenML/kitten-tts-nano-0.8-fp32">kitten-tts-nano-0.8 (fp32)</option>
                                         <option value="KittenML/kitten-tts-nano-0.8-int8">kitten-tts-nano-0.8 (int8, experimental)</option>
@@ -1842,15 +1861,7 @@
                                 </div>
                                 <div class="form-group">
                                     <label for="kitten-tts-default-voice">Default voice</label>
-                                    <select id="kitten-tts-default-voice">
-                                        <option value="Jasper">Jasper</option>
-                                        <option value="Bella">Bella</option>
-                                        <option value="Luna">Luna</option>
-                                        <option value="Bruno">Bruno</option>
-                                        <option value="Rosie">Rosie</option>
-                                        <option value="Hugo">Hugo</option>
-                                        <option value="Kiki">Kiki</option>
-                                        <option value="Leo">Leo</option>
+                                    <select id="kitten-tts-default-voice" data-nano='{{ kitten_nano|tojson }}' data-legacy='{{ kitten_legacy|tojson }}'>
                                     </select>
                                     <small>Used when no per-speaker voice is assigned.</small>
                                 </div>
@@ -2002,6 +2013,7 @@
                                     <label for="dots-tts-model-id">Model ID</label>
                                     <select id="dots-tts-model-id">
                                         <option value="rednote-hilab/dots.tts-soar">dots.tts-soar (best cloning)</option>
+                                        <option value="dots-studio/dots.tts-mf-2steps">MeanFlow · distilled (fixed 2 steps, built-in guidance)</option>
                                         <option value="rednote-hilab/dots.tts-mf">dots.tts-mf (faster)</option>
                                         <option value="rednote-hilab/dots.tts-base">dots.tts-base</option>
                                     </select>
@@ -2896,6 +2908,7 @@
                     <select id="speaker-batch-design-engine">
                         <option value="qwen3" data-voice-design-option>Qwen3-TTS</option>
                         <option value="breeze" data-voice-design-option>Breeze TTS 2</option>
+                        <option value="voxcpm" data-voice-design-option>VoxCPM2</option>
                         <option value="gemini" data-voice-design-option>Gemini TTS · Cloud Voice Design</option>
                     </select>
                 </div>
@@ -3303,7 +3316,7 @@
                                     <option value="kokoro_replicate">Kokoro · Replicate</option>
                                     <option value="chatterbox_turbo_local">Chatterbox · Local</option>
                                     <option value="chatterbox_turbo_replicate">Chatterbox · Replicate</option>
-                                    <option value="voxcpm_local">VoxCPM 1.5</option>
+                                    <option value="voxcpm_local">VoxCPM2</option>
                                     <option value="pocket_tts">Pocket TTS · Clone</option>
                                     <option value="pocket_tts_preset">Pocket TTS · Preset</option>
                                     <option value="qwen3_custom">Qwen3-TTS · Custom Voice</option>
@@ -3349,13 +3362,13 @@
     <script src="/static/js/api-access.js?v=1"></script>
     <script src="/static/js/help.js?v=4"></script>
     <script src="/static/js/localai-models.js?v=1"></script>
-    <script src="/static/js/main.js?v=104"></script>
+    <script src="/static/js/main.js?v=105"></script>
     <script src="/static/js/breeze-api.js?v=5"></script>
     <script src="/static/js/gemini-tts.js?v=14"></script>
     <script src="/static/js/queue.js?v=9"></script>
-<script src="/static/js/library.js?v=67"></script>
-<script src="/static/js/voice-manager.js?v=20"></script>
-<script src="/static/js/settings.js?v=44"></script>
+<script src="/static/js/library.js?v=68"></script>
+<script src="/static/js/voice-manager.js?v=21"></script>
+<script src="/static/js/settings.js?v=45"></script>
     <script src="/static/js/tutorial.js?v=10"></script>
     <script src="/static/js/studio.js?v=1"></script>
     <script src="/static/js/manuscript-view.js?v=1"></script>

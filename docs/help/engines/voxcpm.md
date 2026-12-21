@@ -1,56 +1,30 @@
-# VoxCPM 1.5
+# VoxCPM2
 
-TTS-Story integrates **VoxCPM 1.5**, a local English-and-Chinese continuation model for expressive zero-shot voice cloning. Guidance for newer VoxCPM releases does not describe this adapter.
+VoxCPM2 runs locally. Design a voice from a description, or clone a recording and change the delivery from line to line. Output is 48 kHz before final conversion. Allow roughly 8 GB of free GPU memory; the first run downloads the model.
 
-## Best for
+## Cast a speaker
 
-- Local English or Chinese voice cloning
-- Expressive speech conditioned by a reference recording
-- Users with an NVIDIA GPU who want prompts and manuscript text to remain local
-
-VoxCPM 1.5 is not a preset-voice engine. Assign a reference prompt for each cloned speaker, or configure a **Default prompt**.
-
-## Requirements and setup
+1. In [Settings → Engines](app:settings/voxcpm), install VoxCPM or use **Update / Repair** on an existing installation. Choose `openbmb/VoxCPM2`, save, and restart if requested.
+2. In Generate, select VoxCPM2, open a speaker and choose **VoxCPM2 · Design**. Enter a Voice Design Prompt such as “Clear, low alto with a gentle rasp and measured pace.” Generate candidates, listen, and choose one. **Generate voices** also works for a batch.
+3. For a reusable sample, use **Voices → Voice creation → VoxCPM2**. Or upload a clean [reference recording](help:voice-prompts) you have permission to use. Assign the sample to the speaker; no reference transcript is required for V2.
 
 ![Voice prompts sub-tab used to manage cloning reference recordings](../../../static/help/screenshots/voice-prompts.png)
 
-*Upload a clean VoxCPM reference here, then select it in the speaker's Edit speaker drawer or the engine defaults.*
+## Direct the performance
 
-The main setup installs the VoxCPM runtime and SenseVoice transcription dependency. The model and transcription files can download on first use. Upstream reports roughly 6 GB of VRAM for VoxCPM 1.5; available memory also depends on the rest of the application and the selected chunk.
+Keep stable traits in **Voice Type** and use **Strict Book Conversion V3 Directed** or add a direction before the line:
 
-Open [Settings → Engines](app:settings/voxcpm), choose **VoxCPM 1.5**, leave **Device** at `auto`, and keep the model ID at `openbmb/VoxCPM1.5`. Select a clean prompt in **Voice Sample** in the speaker's Edit speaker drawer, or enter a fallback **Default prompt**.
+```text
+[direction]Quietly, with growing suspicion.[/direction]
+[jo]Who left this here?[/jo]
+```
 
-The prompt transcript is optional because TTS-Story can transcribe it with SenseVoice and cache the result. A manually verified, exact transcript is still preferable when names, accents, or noisy audio could confuse ASR.
+TTS-Story combines Voice Type and delivery only when synthesizing. Character Profile and the design prompt stay separate. In Library → Review Chunks, edit Voice Direction and regenerate one line to audition a change.
 
-## Controls TTS-Story exposes
+## Tuning and compatibility
 
-- **Model ID** and **Device** (`auto`, `cuda`, or `cpu`)
-- **Chunk size (chars):** 550 characters by default; approximately 400–600 is a practical range
-- **Default prompt** and **Prompt transcript**
-- **CFG Guidance:** controls conditioning strength; the application starts conservatively
-- **Timesteps:** more sampling work generally costs more time; lower values should be evaluated by listening
-- **Normalize numbers/abbreviations:** helpful for dates, quantities, and abbreviations, but review text whose literal form matters
-- **Denoise output:** optional; leave off unless a test demonstrates an improvement
+Start with Device **auto**, CFG **2**, and **10** timesteps. Shorten chunks if delivery drifts. Higher timesteps cost more time. Denoising is optional.
 
-## Effective-use tips
+For older projects select `openbmb/VoxCPM1.5` and the original voice. This English/Chinese model uses continuation with a matching transcript (automatic transcription if omitted); it does not support V2 direction. Voice creation always runs V2.
 
-1. Use one speaker, clean speech, and a stable recording level in the reference.
-2. Keep the transcript verbatim, including the words actually spoken rather than the intended script.
-3. Match prompt and target language when possible.
-4. Begin with the saved defaults. If generation is too slow, reduce timesteps gradually and compare the same sentence.
-5. If a long passage stalls or drifts, reduce chunk size before increasing guidance.
-6. Listen for identity and pacing across several chunks; a good single sentence does not guarantee long-form consistency.
-
-See [Reference Voice Prompts](help:voice-prompts) for recording guidance and [Performance Tuning](help:performance-tuning) before changing several GPU settings.
-
-## Time, privacy, and limitations
-
-First use can take several minutes because both synthesis and transcription assets may download and initialize. Later speed depends heavily on GPU, timesteps, text length, and whether another model is already using VRAM. CPU is selectable but is not a practical baseline for a long audiobook.
-
-After required files are downloaded, synthesis and automatic transcription run locally. No per-character provider fee applies.
-
-This adapter supports English and Chinese and targets VoxCPM 1.5. It does not expose capabilities advertised for VoxCPM2, such as its broader language set or newer model modes.
-
-## Authoritative reference
-
-- [OpenBMB VoxCPM repository](https://github.com/OpenBMB/VoxCPM)
+[OpenBMB VoxCPM documentation](https://github.com/OpenBMB/VoxCPM)

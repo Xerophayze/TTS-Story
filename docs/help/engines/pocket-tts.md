@@ -1,12 +1,12 @@
 # Pocket TTS: Presets and Voice Clone
 
-Pocket TTS is a local, CPU-only English engine. TTS-Story exposes two job choices backed by the same pinned runtime: **Pocket TTS Preset** for installed built-in voices and **Pocket TTS Clone** for a reference recording or saved voice state.
+Pocket TTS is a local CPU engine. TTS-Story exposes two job choices backed by the same pinned runtime: **Pocket TTS Preset** for installed built-in voices and **Pocket TTS Clone** for a reference recording or saved voice state.
 
 ## Best for
 
 - Private generation without an NVIDIA GPU
 - A compact CPU workflow with reusable preset voices
-- English voice cloning when GPU-focused models are unavailable
+- Local voice cloning when GPU-focused models are unavailable
 
 Preset voices initialize and generate more simply than a new audio prompt. Use Clone only when a specific reference identity is important.
 
@@ -16,7 +16,7 @@ Preset voices initialize and generate more simply than a new audio prompt. Use C
 
 *Pocket TTS Clone uses a saved reference from Voices → Voice prompts; Preset mode does not require one.*
 
-Install Pocket TTS from **Settings → Engines → Pocket TTS**. It uses an optional isolated environment with `pocket-tts==1.0.3`; installing the core application alone does not install it. TTS-Story intentionally uses the older `b6369a24` model variant and declares this integration English-only, even if a newer upstream release advertises additional capabilities.
+Install Pocket TTS or choose **Update / Repair** in **Settings → Engines → Pocket TTS**. Version 4.0.1 uses English by default and also offers French, German, Spanish, Italian, Portuguese and Dutch. Select the language before generating.
 
 No GPU is used. Initial model or voice assets may download the first time they are selected. The built-in preset voices use the non-cloning model and do not require Hugging Face authentication. Custom voice cloning uses Kyutai's gated weights.
 
@@ -31,17 +31,17 @@ Choose the preset or clone engine on Generate. For cloning, assign a supported a
 
 ## Controls TTS-Story exposes
 
-- **Model Variant:** keep `b6369a24` unless validating an adapter-compatible alternative
+- **Model Variant:** select a language or a smaller English model (18M, 7M or 2M). The previous `b6369a24` setting maps to the new English default.
 - **Hugging Face access token:** required only for custom voice cloning; use **Verify voice-cloning access** before starting a long job
 - **Chunk size (chars):** 450 characters by default; 300–500 is a useful starting range
-- **Temperature:** starts at 0.7; higher values can add variation and instability
+- **Temperature:** starts at 0.3; higher values can add variation and instability
 - **Decode Steps:** starts at 1; extra work is not automatically better for every passage
 - **Noise Clamp:** optional and blank by default
 - **EOS Threshold:** controls end-of-speech behavior; restore `-4.0` if clips end too early or continue unexpectedly after experimentation
 - **Default voice prompt** and **Truncate prompt audio**
 - **CPU threads** and **Interop threads:** blank means let the runtime choose
 
-The preset voice list is read from the installed Pocket TTS package, so the exact names shown by TTS-Story belong to that pinned installation.
+TTS-Story retains its eight familiar preset names. When changing models, regenerate old saved voice states from the original audio if they no longer load.
 
 ## Effective-use tips
 
@@ -57,7 +57,7 @@ Pocket TTS is designed for CPU use, but total generation time still varies with 
 
 After model download, text, prompts, and generated audio stay local and there is no provider usage charge.
 
-TTS-Story's pinned adapter is English-only. It does not expose every capability of current Pocket TTS releases, and it does not use CUDA. Cloning quality depends strongly on the prompt and may be less consistent than a larger GPU model.
+Pocket TTS does not use CUDA. Cloning quality depends strongly on the prompt and may be less consistent than a larger GPU model.
 
 ## Authoritative reference
 

@@ -30,11 +30,11 @@ Leave **Allow reference-audio-only fallback** off for the best-conditioned path.
 
 Open [Settings → Engines](app:settings/dots-tts) and select **Dot.TTS**.
 
-- **Model:** SOAR for best cloning, MeanFlow (`mf`) for speed, or base
+- **Model:** SOAR for best cloning, MeanFlow (`mf`) for speed, base, or distilled MeanFlow (`dots-studio/dots.tts-mf-2steps`)
 - **Chunk size (chars):** 250 characters by default; reduce it if long chunks stall
 - **Precision:** auto uses bfloat16 on CUDA and float32 on CPU; explicit types are available for troubleshooting
 - **Default voice prompt** and **Default prompt transcript**
-- **Sampling Steps:** SOAR/base commonly use 10–32; MeanFlow is designed for 4
+- **Sampling Steps:** SOAR/base commonly use 10–32; standard MeanFlow is designed for 4. The [distilled checkpoint](https://huggingface.co/dots-studio/dots.tts-mf-2steps) fixes steps and guidance internally; those controls are disabled. Compare the same line before switching a book.
 - **Guidance Scale:** 1.2 initially; approximately 0.8–1.0 can sound calmer
 - **Speaker Scale:** 1.5 initially; lower it if reference style is exaggerated
 - **Seed:** 42 by default for easier comparison; blank permits unfixed variation

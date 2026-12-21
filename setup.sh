@@ -55,7 +55,7 @@ TORCH_VERSION="2.6.0"
 TORCHVISION_VERSION="0.21.0"
 TORCHAUDIO_VERSION="2.6.0"
 CHATTERBOX_TTS_VERSION="0.1.6"
-POCKET_TTS_VERSION="1.0.3"
+POCKET_TTS_VERSION="4.0.1"
 BLACKWELL_TORCH_VERSION="2.8.0"
 BLACKWELL_TORCHVISION_VERSION="0.23.0"
 BLACKWELL_TORCHAUDIO_VERSION="2.8.0"
@@ -417,8 +417,8 @@ fi
 
 # 8b/12 Install VoxCPM runtime (after pocket-tts so numpy version is set)
 echo
-echo "[Optional engine] Installing VoxCPM 1.5 runtime..."
-pip install voxcpm --no-deps || echo "WARNING: Failed to install voxcpm - VoxCPM engine will not be available"
+echo "[Optional engine] Installing VoxCPM2 runtime..."
+pip install voxcpm==2.0.3 --no-deps || echo "WARNING: Failed to install voxcpm - VoxCPM engine will not be available"
 
 # Ensure numpy is at a compatible version for all TTS engines
 echo
@@ -450,13 +450,13 @@ fi
 # 9a/12 Install KittenTTS runtime (optional, CPU-only)
 echo
 echo "[Optional engine] Installing KittenTTS runtime (CPU-only)..."
-if pip install https://github.com/KittenML/KittenTTS/releases/download/0.8/kittentts-0.8.0-py3-none-any.whl; then
+if pip install kittenml==0.9.9; then
     if [ "${PREFETCH_KITTEN_TTS_MODEL:-1}" != "0" ]; then
         echo "Prefetching KittenTTS model cache (set PREFETCH_KITTEN_TTS_MODEL=0 to skip)..."
         if command -v timeout >/dev/null 2>&1; then
-            timeout 300 python scripts/prefetch_kitten_tts.py --model-id "KittenML/kitten-tts-mini-0.8" || echo "WARNING: KittenTTS model prefetch failed. First generation will retry the download."
+            timeout 300 python scripts/prefetch_kitten_tts.py --model-id "KittenML/kitten-tts-2-nano" || echo "WARNING: KittenTTS model prefetch failed. First generation will retry the download."
         else
-            python scripts/prefetch_kitten_tts.py --model-id "KittenML/kitten-tts-mini-0.8" || echo "WARNING: KittenTTS model prefetch failed. First generation will retry the download."
+            python scripts/prefetch_kitten_tts.py --model-id "KittenML/kitten-tts-2-nano" || echo "WARNING: KittenTTS model prefetch failed. First generation will retry the download."
         fi
     else
         echo "PREFETCH_KITTEN_TTS_MODEL=0 set. Skipping KittenTTS model prefetch."

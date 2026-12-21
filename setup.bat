@@ -20,7 +20,7 @@ set "TORCH_VERSION=2.6.0"
 set "TORCHVISION_VERSION=0.21.0"
 set "TORCHAUDIO_VERSION=2.6.0"
 set "CHATTERBOX_TTS_VERSION=0.1.6"
-set "POCKET_TTS_VERSION=1.0.3"
+set "POCKET_TTS_VERSION=4.0.1"
 set "BLACKWELL_TORCH_VERSION=2.8.0"
 set "BLACKWELL_TORCHVISION_VERSION=0.23.0"
 set "BLACKWELL_TORCHAUDIO_VERSION=2.8.0"
@@ -424,8 +424,8 @@ if errorlevel 1 (
 
 REM Install VoxCPM runtime
 echo.
-echo [Optional engine] Installing VoxCPM 1.5 runtime...
-pip install voxcpm --no-deps
+echo [Optional engine] Installing VoxCPM2 runtime...
+pip install voxcpm==2.0.3 --no-deps
 if errorlevel 1 (
     echo WARNING: Failed to install voxcpm - VoxCPM engine will not be available
 )
@@ -516,14 +516,14 @@ echo OmniVoice isolated environment ready.
 REM Install KittenTTS runtime (optional, CPU-only)
 echo.
 echo [Optional engine] Installing KittenTTS runtime (CPU-only)...
-pip install https://github.com/KittenML/KittenTTS/releases/download/0.8/kittentts-0.8.0-py3-none-any.whl
+pip install kittenml==0.9.9
 if errorlevel 1 (
     echo WARNING: Failed to install kittentts - KittenTTS engine will not be available
     goto :AfterKittenTTS
 )
 if not "%PREFETCH_KITTEN_TTS_MODEL%"=="0" (
     echo Prefetching KittenTTS model cache ^(set PREFETCH_KITTEN_TTS_MODEL=0 to skip^)...
-    python scripts\run_with_timeout.py --timeout 300 -- "%~dp0venv\Scripts\python.exe" "%~dp0scripts\prefetch_kitten_tts.py" --model-id "KittenML/kitten-tts-mini-0.8"
+    python scripts\run_with_timeout.py --timeout 300 -- "%~dp0venv\Scripts\python.exe" "%~dp0scripts\prefetch_kitten_tts.py" --model-id "KittenML/kitten-tts-2-nano"
     if errorlevel 1 (
         echo WARNING: KittenTTS model prefetch failed. First generation will retry the download.
     )
