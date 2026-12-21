@@ -748,12 +748,22 @@ async function loadLibrary({ force = false } = {}) {
     }
     const request = (async () => {
     const refreshBtn = document.getElementById('refresh-library-btn');
+    let reconciling = false;
     if (refreshBtn) refreshBtn.classList.add('is-loading');
     try {
         const response = await fetch(force ? '/api/library?refresh=1' : '/api/library');
         const data = await response.json();
+        reconciling = Boolean(data.reconciling);
+        if (refreshBtn) refreshBtn.title = reconciling ? 'Checking library for changes…' : 'Refresh library';
+        const indexStatus = document.getElementById('library-index-status');
+        if (indexStatus) indexStatus.textContent = data.warning || (reconciling ? 'Checking for changes…' : '');
 
         if (data.success) {
+            // While the library is open, periodically request a background check;
+            // poll faster only while that check is actually running.
+            clearTimeout(loadLibrary.reconcileTimer);
+            loadLibrary.reconcileTimer = setTimeout(() => loadLibrary(), data.reconciling ? 2000 : 60000);
+            if (data.warning) console.warn(data.warning);
             const items = Array.isArray(data.items) ? data.items : [];
             if (chunkReviewModalJobId && !items.some(item => item.job_id === chunkReviewModalJobId)) {
                 closeChunkReviewModal();
@@ -778,7 +788,7 @@ async function loadLibrary({ force = false } = {}) {
         if (subtitle) subtitle.textContent = 'Library unavailable';
         alert('Failed to load library');
     } finally {
-        if (refreshBtn) refreshBtn.classList.remove('is-loading');
+        if (refreshBtn && !reconciling) refreshBtn.classList.remove('is-loading');
     }
     })();
     loadLibrary.pending = request;
@@ -1047,7 +1057,7 @@ function renderLibraryPage(items) {
                     <button type="button" class="library-item-control-btn library-item-play" data-job-id="${jobIdAttr}" data-state="stopped" aria-label="Play"></button>
                 </div>
                 <div class="library-item-info">
-                    <span class="library-item-title">${escapeHtml(displayTitle)}</span>
+                    <span class="library-item-title">${escapeHtml(displayTitle)} ${item.missing_file ? '<span class="pill pill-red">Missing audio</span>' : ''}</span>
                     <span class="library-item-subline">${metaLine}</span>
                 </div>
                 <span class="library-item-duration"${durationLabel ? '' : ' hidden'}>${durationLabel}</span>
@@ -3777,9 +3787,10 @@ async function populateLibraryVoiceSelects(engine) {
             // Kokoro and others use /api/voices - returns nested structure by language
             const response = await fetch('/api/voices');
             const data = await response.json();
-            if (data.success && data.voices) {
+            const voiceGroups = engine === 'kokoro_replicate' ? data.replicate_kokoro_voices : data.voices;
+            if (data.success && voiceGroups) {
                 // Flatten the nested voice structure, keeping lang_code for each voice
-                Object.entries(data.voices).forEach(([langKey, langConfig]) => {
+                Object.entries(voiceGroups).forEach(([langKey, langConfig]) => {
                     const langLabel = langConfig.language || langKey;
                     const langCode = langConfig.lang_code || 'a';
                     // Add built-in voices
@@ -4053,8 +4064,9 @@ async function populateLibraryVoiceSelects(engine) {
                 }
             } else {
                 const data = await getVoicesCached();
-                if (data.success && data.voices) {
-                    Object.entries(data.voices).forEach(([langKey, langConfig]) => {
+                const voiceGroups = catalogEngine === 'kokoro_replicate' ? data.replicate_kokoro_voices : data.voices;
+                if (data.success && voiceGroups) {
+                    Object.entries(voiceGroups).forEach(([langKey, langConfig]) => {
                         const langLabel = langConfig.language || langKey;
                         const langCode = langConfig.lang_code || 'a';
                         (langConfig.voices || []).forEach(voiceName => {
@@ -4218,8 +4230,9 @@ async function populateLibraryVoiceSelects(engine) {
                 }
             } else {
                 const data = await getVoicesCached();
-                if (data.success && data.voices) {
-                    Object.entries(data.voices).forEach(([langKey, langConfig]) => {
+                const voiceGroups = catalogEngine === 'kokoro_replicate' ? data.replicate_kokoro_voices : data.voices;
+                if (data.success && voiceGroups) {
+                    Object.entries(voiceGroups).forEach(([langKey, langConfig]) => {
                         const langLabel = langConfig.language || langKey;
                         const langCode = langConfig.lang_code || 'a';
                         (langConfig.voices || []).forEach(voiceName => {
@@ -6129,8 +6142,9 @@ async function _libAwrPopulateVoices(engineName) {
                 });
             }
         } else {
-            if (window.availableVoices) {
-                Object.values(window.availableVoices).forEach(vc => {
+            const voiceGroups = engineName === 'kokoro_replicate' ? window.replicateKokoroVoices : window.availableVoices;
+            if (voiceGroups) {
+                Object.values(voiceGroups).forEach(vc => {
                     const grp = document.createElement('optgroup');
                     grp.label = vc.language || 'Voices';
                     (vc.voices || []).forEach(name => {

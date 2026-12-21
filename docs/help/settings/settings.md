@@ -62,10 +62,10 @@ Prompt preset actions save their preset changes when used; still use **Save sett
 
 For a guaranteed clean migration, preserve a secure backup, compare with the current example/default configuration, and rerun setup/update as appropriate instead of deleting files blindly.
 
-## Remote admin
+## Network and remote admin
 
-**Remote admin** controls authenticated remote engine install, removal, and restart; see [Install, Remove, and Reinstall TTS Engines](help:engine-management).
+**Network & remote admin** lets you enable access from other computers, require a key for network API clients, and configure separate administrator access. Requiring an API key does not enable LAN access or replace the LAN password. For setup, browser unlock, key rotation, and script examples, open the [API Reference](help:api-reference). For engine installation, removal, and restart permissions, see [Install, Remove, and Reinstall TTS Engines](help:engine-management).
 
 ## Protect credentials
 
-Password-style fields hide keys on screen, but saved keys are plain text in `config.json`. Never post that file in an issue or commit it while populated. See [Local Data, API Keys, and Backups](help:data-storage).
+Password-style fields hide keys on screen, but provider keys are saved in plain text in `config.json`. The network API key is shown only when generated or rotated, and is stored as a hash. Never post or commit the config file. See [Local Data, API Keys, and Backups](help:data-storage).

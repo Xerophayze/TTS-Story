@@ -46,6 +46,9 @@ import time
 from pathlib import Path
 
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+# Use the installed PyTorch CUDA kernels by default. Transformers' optional
+# Hub kernels require live publisher verification, even for a cached model.
+os.environ.setdefault("USE_HUB_KERNELS", "NO")
 
 import numpy as np
 import soundfile as sf

@@ -142,6 +142,7 @@ def run_job(job: dict) -> None:
         allow_patterns=["*.safetensors", "*.json", "*.txt", "*.pt", "*.model"],
     )
     model = ChatterboxTurboTTS.from_local(model_path, device)
+    print(f"Chatterbox Turbo initialized device={device}", flush=True)
     coerce_tokenizer_buffers(model)
     defaults = job.get("defaults") or {}
     last_prompt = None

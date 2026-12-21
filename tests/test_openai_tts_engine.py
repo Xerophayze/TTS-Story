@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import io
+import base64
+import json
 import wave
+from contextlib import contextmanager
 
 import pytest
 
 from src.engines.openai_tts_engine import OpenAITTSEngine, OpenAITTSError
+from src.engines.openai_realtime import REALTIME_MODEL
 
 
 def _wav_bytes(rate: int = 24000) -> bytes:
@@ -83,3 +87,80 @@ def test_error_is_actionable():
     )
     with pytest.raises(OpenAITTSError, match="API key"):
         engine.generate_audio("Hello")
+
+
+def test_compatible_endpoint_keeps_same_rest_contract_even_with_realtime_named_model():
+    calls = []
+    engine = OpenAITTSEngine(base_url="http://localhost:8080/v1", model_id=REALTIME_MODEL,
+                             instructions="Warmly.", audio_converter=_converter,
+                             request_func=lambda *args, **kwargs: calls.append((args, kwargs)) or FakeResponse())
+    engine.generate_audio("Hello")
+    assert calls[0][0] == ('POST', 'http://localhost:8080/v1/audio/speech')
+    assert calls[0][1]['json']['instructions'] == 'Warmly.'
+
+
+@pytest.fixture
+def fake_realtime(monkeypatch):
+    from websockets.sync import client
+    sent = []
+    connection = []
+
+    def install(events):
+        queued = iter(events)
+
+        class Socket:
+            def recv(self, *, timeout):
+                assert timeout > 0
+                event = next(queued)
+                if isinstance(event, Exception):
+                    raise event
+                return json.dumps(event)
+
+            def send(self, payload):
+                sent.append(json.loads(payload))
+
+        @contextmanager
+        def connect(url, **kwargs):
+            connection.append((url, kwargs))
+            yield Socket()
+
+        monkeypatch.setattr(client, 'connect', connect)
+
+    return install, sent, connection
+
+
+def _stream(status, transcript, pcm=b'\x01\x00' * 120):
+    return [{'type': 'session.created'}, {'type': 'session.updated'},
+            {'type': 'response.output_audio.delta', 'delta': base64.b64encode(pcm).decode()},
+            {'type': 'response.done', 'response': {'status': status, 'output': [{'content': [
+                {'type': 'output_audio', 'transcript': transcript},
+            ]}]}}]
+
+
+def test_realtime_renders_completed_literal_chunks_as_wav(fake_realtime):
+    install, sent, connection = fake_realtime
+    install(_stream('completed', 'Don’t close the bright door.'))
+    engine = OpenAITTSEngine(api_key='test-only', model_id=REALTIME_MODEL, default_voice='voice_test',
+                             instructions='Speak calmly.', request_func=lambda *a, **kw: pytest.fail('Unexpected REST call'))
+    audio = engine.generate_audio("Don't close the bright door!", speed=0.95)
+    with wave.open(io.BytesIO(audio), 'rb') as wav:
+        assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(), wav.getnframes()) == (1, 2, 24000, 120)
+    assert connection[0][0] == f'wss://api.openai.com/v1/realtime?model={REALTIME_MODEL}'
+    assert connection[0][1]['additional_headers'] == {'Authorization': 'Bearer test-only'}
+    assert sent[0]['session']['audio']['output']['voice'] == {'id': 'voice_test'}
+    assert sent[0]['session']['audio']['output']['speed'] == 0.95
+    assert sent[0]['session']['instructions'].endswith('Delivery guidance: Speak calmly.')
+    assert sent[1]['response']['input'][0]['content'][0]['text'] == "Don't close the bright door!"
+
+
+@pytest.mark.parametrize(('events','match'), [
+    (_stream('completed', 'Sure, here it is. Close the door.'), 'did not match'),
+    (_stream('incomplete', 'Close the door.'), 'did not finish'),
+    (_stream('completed', 'Close the door.', pcm=b''), 'playable PCM'),
+    ([{'type': 'session.updated'}, TimeoutError()], 'timed out'),
+])
+def test_realtime_rejects_changed_or_incomplete_audio(fake_realtime, events, match):
+    install, _, _ = fake_realtime
+    install(events)
+    with pytest.raises(OpenAITTSError, match=match):
+        OpenAITTSEngine(api_key='test-only', model_id=REALTIME_MODEL).generate_audio('Close the door.')

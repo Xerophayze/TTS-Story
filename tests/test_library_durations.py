@@ -27,10 +27,15 @@ def _write_metadata(job_dir: Path, metadata: dict) -> None:
 
 @pytest.fixture
 def library_dir(monkeypatch, tmp_path):
-    monkeypatch.setattr(app_module, "OUTPUT_DIR", tmp_path)
+    output = tmp_path / 'audio'
+    output.mkdir()
+    monkeypatch.setattr(app_module, "OUTPUT_DIR", output)
+    monkeypatch.setattr(app_module, "LIBRARY_INDEX_PATH", tmp_path / 'library.sqlite3')
+    monkeypatch.setattr(app_module, "library_cache", {"items": None, "timestamp": 0.0})
+    monkeypatch.setattr(app_module, "_LIBRARY_INDEX_STATE", {"running": False, "generation": 0, "error": None, "root": None})
     monkeypatch.setattr(app_module, "_LIBRARY_DURATION_CACHE", {})
     app_module.invalidate_library_cache()
-    yield tmp_path
+    yield output
     app_module.invalidate_library_cache()
 
 
@@ -45,11 +50,89 @@ def test_listing_cache_refresh_and_application_invalidation(monkeypatch, library
     assert client.get('/api/library').get_json()['cached'] is False
     assert client.get('/api/library').get_json()['cached'] is True
     assert len(calls) == 1
-    assert client.get('/api/library?refresh=1').get_json()['cached'] is False
-    assert len(calls) == 2
+    # Invalidation retains the previous listing while reconciliation runs.
     app_module.invalidate_library_cache()
-    assert client.get('/api/library').get_json()['cached'] is False
-    assert len(calls) == 3
+    assert app_module.library_cache['items'] == []
+    assert app_module.library_cache['timestamp'] == 0
+    app_module._reconcile_library_index()
+    assert len(calls) == 1
+
+
+def test_persistent_index_migrates_and_reconciles_only_changed_jobs(monkeypatch, library_dir):
+    for name in ('first', 'second'):
+        job = library_dir / name
+        _write_wav(job / 'chapter_01' / 'one.wav', 1.0)
+        _write_metadata(job, {'chapter_mode': True, 'chapters': [
+            {'index': 1, 'title': name, 'relative_path': 'chapter_01/one.wav'}]})
+    client = app_module.app.test_client()
+    first = client.get('/api/library').get_json()
+    assert {item['job_id'] for item in first['items']} == {'first', 'second'}
+    assert app_module.LIBRARY_INDEX_PATH.exists()
+    # Simulate a backend restart: the persisted index needs no metadata scan.
+    app_module.library_cache['items'] = None
+    records = app_module._library_index_load()
+    assert set(records) == {'first', 'second'}
+    original_scan = app_module._scan_library_listing
+    rescanned = []
+    def record_scan(dirs=None):
+        rescanned.extend(p.name for p in dirs or [])
+        return original_scan(dirs)
+    monkeypatch.setattr(app_module, '_scan_library_listing', record_scan)
+    (library_dir / 'first' / 'chapter_01' / 'one.wav').unlink()
+    app_module._reconcile_library_index()
+    assert rescanned == ['first']
+    indexed = _items_by_id(app_module.library_cache['items'])
+    assert indexed['first']['chapters'][0]['missing_file'] is True
+    assert indexed['second']['chapters'][0]['missing_file'] is False
+    assert app_module._library_index_load()['first'][1]['chapters'][0]['missing_file'] is True
+
+
+def test_bad_index_is_preserved_and_rebuilt(library_dir):
+    _write_wav(library_dir / 'existing' / 'output.wav', 1.0)
+    app_module.LIBRARY_INDEX_PATH.write_bytes(b'not a database')
+    result = app_module.app.test_client().get('/api/library').get_json()
+    assert result['success'] is True
+    assert result['items'][0]['job_id'] == 'existing'
+    assert list(app_module.LIBRARY_INDEX_PATH.parent.glob('library.sqlite3.corrupt-*'))
+
+
+def test_reconciliation_detects_new_and_deleted_productions(library_dir):
+    old = _write_wav(library_dir / 'old' / 'output.wav', 1.0)
+    app_module.app.test_client().get('/api/library')
+    old.unlink()
+    old.parent.rmdir()
+    _write_wav(library_dir / 'new' / 'output.wav', 1.0)
+    app_module._reconcile_library_index()
+    assert {item['job_id'] for item in app_module.library_cache['items']} == {'new'}
+
+
+def test_production_remains_visible_if_its_only_audio_is_deleted(library_dir):
+    audio = _write_wav(library_dir / 'existing' / 'output.wav', 1.0)
+    app_module.app.test_client().get('/api/library')
+    audio.unlink()
+    app_module._reconcile_library_index()
+    item = _items_by_id(app_module.library_cache['items'])['existing']
+    assert item['missing_file'] is True
+    assert item['chapters'][0]['missing_file'] is True
+    _write_wav(audio, 1.0)
+    app_module._reconcile_library_index()
+    item = _items_by_id(app_module.library_cache['items'])['existing']
+    assert not item.get('missing_file')
+
+
+def test_app_change_during_reconciliation_does_not_publish_stale_index(monkeypatch, library_dir):
+    _write_wav(library_dir / 'first' / 'output.wav', 1.0)
+    app_module.app.test_client().get('/api/library')
+    _write_wav(library_dir / 'second' / 'output.wav', 1.0)
+    original_scan = app_module._scan_library_listing
+    def racing_scan(dirs=None):
+        result = original_scan(dirs)
+        app_module.invalidate_library_cache()
+        return result
+    monkeypatch.setattr(app_module, '_scan_library_listing', racing_scan)
+    app_module._reconcile_library_index()
+    assert set(app_module._library_index_load()) == {'first'}
+    assert app_module.library_cache['timestamp'] == 0
 
 
 def test_chapter_production_reports_full_story_and_chapter_durations(library_dir):

@@ -93,15 +93,11 @@ def convert_mp3_to_wav_if_needed(prompt_path: str) -> tuple[str, Optional[Path]]
         return prompt_path, None
     
     try:
-        # Find FFmpeg in local tools folder
-        script_dir = Path(__file__).resolve().parent.parent  # src/ -> TTS-Story root
-        ffmpeg_path = script_dir / "tools" / "ffmpeg" / "ffmpeg.exe"
-        
-        if not ffmpeg_path.exists():
-            # Try relative path calculation
-            ffmpeg_path = Path(__file__).resolve().parents[2] / "tools" / "ffmpeg" / "ffmpeg.exe"
-        
-        if ffmpeg_path.exists():
+        ffmpeg_path = find_system_tool("ffmpeg")
+        if not ffmpeg_path and os.name == "nt":
+            ffmpeg_path = find_system_tool("ffmpeg", project_root=Path(__file__).resolve().parents[2])
+
+        if ffmpeg_path:
             with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as temp_out:
                 temp_mp3_conv = Path(temp_out.name)
             

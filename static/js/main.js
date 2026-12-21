@@ -452,7 +452,7 @@ const HELP_TOPICS = {
         body: `
             <p>Use an LLM to clean text, add punctuation, and build speaker profiles.</p>
             <ul>
-                <li><strong>Provider:</strong> Gemini, Atlas Cloud, OpenRouter, or local LM Studio/Ollama.</li>
+                <li><strong>Provider:</strong> Claude, Gemini, Atlas Cloud, OpenRouter, or local LM Studio/Ollama.</li>
                 <li><strong>API Key / Model:</strong> Required for cloud usage.</li>
                 <li><strong>Local Settings:</strong> Base URL, model name, and timeout.</li>
                 <li><strong>Prompt Prefix:</strong> Instructions for text prep.</li>
@@ -6304,6 +6304,7 @@ function selectedVoicePreviewUrl(select) {
         && (window.geminiTtsVoices || []).some(v => v.short_name === value && v.designed)) {
         return `/api/gemini-tts/voices/${encodeURIComponent(value)}/preview`;
     }
+    if (typeof getSelectedJobEngine === 'function' && getSelectedJobEngine() === 'kokoro_replicate') return '';
     // Kokoro built-ins with a generated preview sample (Voices → Kokoro).
     const kokoroSample = Object.values(window.availableVoices || {})
         .map(group => group?.samples?.[value]).find(Boolean) || '';
@@ -7252,7 +7253,7 @@ function populateVoiceSelects() {
                 || (voice.voice_id || voice.short_name) === previousValue
                 || `${voice.display_name || ''} ${voice.voice_id || voice.short_name || ''}`.toLowerCase().includes(query)), 'LocalAI voice profiles');
         } else {
-            appendVoiceOptions(select);
+            appendVoiceOptions(select, engineName);
         }
         restoreSelectValue(select, previousValue);
         if (isLocalAITts) {
@@ -7298,19 +7299,10 @@ function closeEngineFirstRunNotice() {
     document.getElementById('engine-first-run-modal')?.classList.add('hidden');
 }
 
-function showEngineFirstRunNotice(engineName) {
+function showEngineFirstRunNotice() {
     const overlay = document.getElementById('engine-first-run-overlay');
     const modal = document.getElementById('engine-first-run-modal');
     if (!overlay || !modal) return;
-    const engineSelect = document.getElementById('job-tts-engine');
-    const selectedOption = Array.from(engineSelect?.options || []).find(option =>
-        option.value === engineName
-    );
-    const displayName = selectedOption?.textContent?.trim() || engineName || 'This TTS engine';
-    const message = document.getElementById('engine-first-run-message');
-    if (message) {
-        message.textContent = `${displayName} may need to download additional model files and prepare its runtime before generating its first audio.`;
-    }
     overlay.classList.remove('hidden');
     modal.classList.remove('hidden');
     document.getElementById('engine-first-run-ok')?.focus();
@@ -7459,7 +7451,7 @@ async function submitGenerateAudioJob() {
             }
 
             if (data.first_run_notice) {
-                showEngineFirstRunNotice(data.engine || selectedEngine);
+                showEngineFirstRunNotice();
             }
             
             // Update queue indicator
@@ -8080,7 +8072,7 @@ function populateDefaultVoiceSelect() {
     } else if (isLocalAITtsEngine(engineName)) {
         appendProviderVoiceOptions(select, localAITtsVoices, 'LocalAI voice profiles');
     } else {
-        appendVoiceOptions(select);
+        appendVoiceOptions(select, engineName);
     }
     restoreSelectValue(select, previousValue);
     if (!select.value && configuredDefault && Array.from(select.options).some(option => option.value === configuredDefault)) {
@@ -8134,11 +8126,12 @@ function appendProviderVoiceOptions(selectElement, voices, fallbackLabel) {
     });
 }
 
-function appendVoiceOptions(selectElement) {
-    if (!window.availableVoices) {
-        return;
-    }
-    Object.values(window.availableVoices).forEach(voiceConfig => {
+function kokoroVoiceGroups(engineName) {
+    return (engineName === 'kokoro_replicate' ? window.replicateKokoroVoices : window.availableVoices) || {};
+}
+
+function appendVoiceOptions(selectElement, engineName) {
+    Object.values(kokoroVoiceGroups(engineName)).forEach(voiceConfig => {
         if (!voiceConfig) return;
         const baseOptgroup = document.createElement('optgroup');
         baseOptgroup.label = voiceConfig.language || 'Voices';
@@ -8203,9 +8196,7 @@ function getLangCodeForVoice(voiceName) {
         .find(voice => (voice.short_name || voice.voice_id) === voiceName);
     if (providerVoice) return providerVoice.locale || '';
 
-    if (!window.availableVoices) return 'a';
-    
-    for (const [key, voiceConfig] of Object.entries(window.availableVoices)) {
+    for (const voiceConfig of Object.values(kokoroVoiceGroups(getSelectedJobEngine()))) {
         if (voiceConfig.voices.includes(voiceName)) {
             return voiceConfig.lang_code;
         }
@@ -9007,8 +8998,9 @@ async function awrPopulateVoiceSelect(engineName) {
             }
         } else {
             // Kokoro / standard voices
-            if (window.availableVoices) {
-                Object.values(window.availableVoices).forEach(vc => {
+            const voiceGroups = kokoroVoiceGroups(engineName);
+            if (Object.keys(voiceGroups).length) {
+                Object.values(voiceGroups).forEach(vc => {
                     const grp = document.createElement('optgroup');
                     grp.label = vc.language || 'Voices';
                     (vc.voices || []).forEach(name => {

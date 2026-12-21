@@ -15,9 +15,13 @@
     <link rel="stylesheet" href="/static/css/studio-voices.css?v=1">
     <link rel="stylesheet" href="/static/css/studio-settings.css?v=1">
     <link rel="stylesheet" href="/static/css/tutorial.css?v=5">
+    <link rel="stylesheet" href="/static/css/api-access.css?v=1">
     <link rel="stylesheet" href="/static/css/studio-responsive.css?v=1">
 </head>
 <body>
+    <div class="network-api-expired" id="network-api-expired" role="alert" hidden>
+        Network API access is locked. <a href="/" target="_blank" rel="noopener noreferrer">Unlock TTS-Story in a new tab</a>, then retry your action here.
+    </div>
     <div class="app-shell">
         <aside class="app-sidebar">
             <div class="app-brand">TTS-Story</div>
@@ -397,6 +401,7 @@
                         <span class="ms" aria-hidden="true">search</span>
                         <input type="search" id="library-search-input" placeholder="Search titles" aria-label="Search productions" autocomplete="off" spellcheck="false">
                     </label>
+                    <span id="library-index-status" class="screen-subtitle" role="status" aria-live="polite"></span>
                     <button type="button" id="refresh-library-btn" class="btn btn-ghost"><span class="ms" aria-hidden="true">refresh</span>Refresh</button>
                     <button type="button" id="clear-library-btn" class="btn btn-danger">Clear all</button>
                 </div>
@@ -764,7 +769,7 @@
                     <button type="button" class="settings-nav-item is-active" data-settings-section="engine-settings-group" aria-current="page"><span class="ms" aria-hidden="true">memory</span><span class="settings-nav-label">Engines</span></button>
                     <button type="button" class="settings-nav-item" data-settings-section="audio-settings-group"><span class="ms" aria-hidden="true">graphic_eq</span><span class="settings-nav-label">Audio &amp; generation</span></button>
                     <button type="button" class="settings-nav-item" data-settings-section="gemini-settings-group"><span class="ms" aria-hidden="true">auto_fix_high</span><span class="settings-nav-label">Text prep (LLM)</span></button>
-                    <button type="button" class="settings-nav-item" data-settings-section="remote-admin-settings-group"><span class="ms" aria-hidden="true">lock</span><span class="settings-nav-label">Remote admin</span></button>
+                    <button type="button" class="settings-nav-item" data-settings-section="remote-admin-settings-group"><span class="ms" aria-hidden="true">lock</span><span class="settings-nav-label">Network &amp; remote admin</span></button>
                 </nav>
                 <div class="settings-pane" id="settings-pane">
             <div class="settings-accordion">
@@ -1264,7 +1269,7 @@
                             </div>
                             <div class="engine-actions">
                                 <button type="button" class="btn btn-secondary engine-save-provider" data-save-provider>Save provider</button>
-                                <button type="button" class="btn btn-ghost" id="fetch-elevenlabs-catalog">Test connection &amp; load catalog</button>
+                                <button type="button" class="btn btn-ghost" id="fetch-elevenlabs-catalog">Test connection &amp; load models and voices</button>
                                 <span class="engine-actions-note">Keys are saved in plain text in config.json. Never share that file.</span>
                             </div>
                             <span id="elevenlabs-catalog-status" class="help-text engine-action-status" aria-live="polite"></span>
@@ -1280,7 +1285,7 @@
                                     <span class="engine-status-pill" data-engine-status-pill>Checking…</span>
                                     <button type="button" class="help-icon" data-help-id="engine-openai-tts" aria-label="Help: OpenAI-compatible TTS">?</button>
                                 </div>
-                                <p class="engine-desc">Use OpenAI's speech API or another service implementing the same <code>/audio/speech</code> request.</p>
+                                <p class="engine-desc">Use OpenAI Realtime or an OpenAI-compatible <code>/audio/speech</code> endpoint. OpenAI’s legacy hosted speech models retire January 6, 2027.</p>
                             </div>
                             <div class="settings-form-grid">
                                 <div class="form-group">
@@ -1301,7 +1306,7 @@
                                         <option value="tts-1">TTS-1</option>
                                         <option value="tts-1-hd">TTS-1 HD</option>
                                     </select>
-                                    <small>Compatible endpoint model IDs saved previously are retained automatically.</small>
+                                    <small>Realtime narration is experimental. Test short passages first; chunks with a mismatched transcript are rejected. Compatible endpoint model IDs are retained.</small>
                                 </div>
                                 <div class="form-group">
                                     <label for="openai-tts-custom-model">Custom compatible model ID</label>
@@ -1342,9 +1347,11 @@
                                 </div>
                             </div>
                             <div class="engine-actions">
+                                <button type="button" class="btn btn-ghost" id="fetch-openai-tts-catalog">Test connection &amp; load models and voices</button>
                                 <button type="button" class="btn btn-secondary engine-save-provider" data-save-provider>Save provider</button>
                                 <span class="engine-actions-note">Keys are saved in plain text in config.json. Never share that file.</span>
                             </div>
+                            <span id="openai-tts-catalog-status" class="help-text engine-action-status" aria-live="polite"></span>
                             <p class="help-text engine-note">Provider charges and limits apply.</p>
                         </div>
 
@@ -1372,7 +1379,7 @@
                             </div>
                             <div class="engine-actions">
                                 <button type="button" class="btn btn-secondary engine-save-provider" data-save-provider>Save provider</button>
-                                <button type="button" class="btn btn-ghost" id="gemini-tts-test">Test key / model access (no synthesis)</button>
+                                <button type="button" class="btn btn-ghost" id="gemini-tts-test">Test connection &amp; load models and voices</button>
                                 <button type="button" class="btn btn-ghost" onclick="window.openGeminiVoiceDesigner()">Design / browse Google voices</button>
                                 <span class="engine-actions-note">Keys are saved in plain text in config.json. Never share that file.</span>
                             </div>
@@ -2275,16 +2282,65 @@
                 <!-- Remote admin -->
                 <div class="settings-group collapsed" id="remote-admin-settings-group">
                     <div class="settings-group-header" data-toggle="settings-group">
-                        <h3>Remote admin</h3>
+                        <h3>Network &amp; remote admin</h3>
                     </div>
                     <div class="settings-group-content">
                         <section class="settings-section settings-section-narrow" aria-labelledby="settings-remote-title">
                             <div class="settings-section-head">
                                 <div class="settings-section-title-row">
-                                    <h2 class="settings-section-title" id="settings-remote-title">Remote admin</h2>
+                                    <h2 class="settings-section-title" id="settings-remote-title">Network &amp; remote admin</h2>
                                     <button type="button" class="help-icon" data-help-id="engine-management" aria-label="Help: Remote engine management">?</button>
                                 </div>
                                 <p class="settings-section-desc">Engine install, removal and backend restart are local-only by default. Enable authenticated remote management only behind a trusted network or a secured reverse proxy.</p>
+                            </div>
+                            <div class="settings-card" id="lan-access-card">
+                                <div class="settings-card-head"><h4 class="settings-card-title">Local network access</h4></div>
+                                <p class="callout-warning warning-text">Network users may access your stories, audio, settings and API keys. Passwords sent over HTTP are not encrypted. Use only a trusted network; for remote access use an authenticated HTTPS proxy. Never expose TTS-Story directly to the internet.</p>
+                                <fieldset id="lan-access-controls" aria-label="Local network access controls" disabled>
+                                <label class="toggle-card" for="lan-access-enabled">
+                                    <span class="toggle-card-text"><span class="toggle-card-title">Allow access from the local network</span><span class="toggle-card-desc">Disabled by default. Changing this requires a backend restart.</span></span>
+                                    <input type="checkbox" class="switch" id="lan-access-enabled">
+                                </label>
+                                <div class="form-group">
+                                    <label for="lan-access-password">Optional network password</label>
+                                    <input type="password" id="lan-access-password" autocomplete="new-password" maxlength="1024" placeholder="Leave blank to keep current password">
+                                    <small>At least 12 characters. Browser login username: tts. Stored as a hash. A password alone does not encrypt HTTP traffic.</small>
+                                </div>
+                                <label><input type="checkbox" id="lan-access-clear-password"> Remove the saved network password (network access will not require a login)</label>
+                                <label><input type="checkbox" id="lan-access-acknowledge"> I understand the network risks, including unencrypted HTTP and access without a password if none is set.</label>
+                                <div class="settings-card-actions engine-setup-status"><button type="button" class="btn btn-ghost" id="lan-access-save">Save network access</button><button type="button" class="btn btn-ghost" id="lan-access-restart">Restart TTS-Story</button><span id="lan-access-status" role="status" aria-live="polite" class="help-text engine-setup-status-text"></span></div>
+                                </fieldset>
+                            </div>
+                            <div class="settings-card" id="network-api-card">
+                                <div class="settings-card-head"><h4 class="settings-card-title">Network API access</h4></div>
+                                <p>Control how browsers and scripts on the network authenticate to TTS-Story. This does not turn on network access or grant administrator privileges.</p>
+                                <div class="settings-card-actions">
+                                    <button type="button" class="btn btn-ghost" data-help-id="api-reference">API Reference</button>
+                                    <a class="btn btn-ghost" href="/api/endpoints" target="_blank" rel="noopener noreferrer">Endpoint list (JSON)</a>
+                                </div>
+                                <fieldset id="network-api-controls" aria-label="Network API access controls" disabled>
+                                    <div class="form-group">
+                                        <label for="network-api-mode">API access mode</label>
+                                        <select id="network-api-mode">
+                                            <option value="trusted_network">No API key (trusted network)</option>
+                                            <option value="key_required">Require a network API key</option>
+                                        </select>
+                                        <small>Direct access on the host is unaffected. Existing LAN passwords and remote administrator tokens are still required when configured.</small>
+                                    </div>
+                                    <div class="settings-card-actions">
+                                        <button type="button" class="btn btn-ghost" id="network-api-save">Save access mode</button>
+                                        <button type="button" class="btn btn-ghost" id="network-api-rotate">Generate API key</button>
+                                    </div>
+                                    <div class="form-group" id="network-api-key-output" hidden>
+                                        <label for="network-api-new-key">Copy this key now. It will not be shown again.</label>
+                                        <div class="settings-input-row">
+                                            <input type="text" id="network-api-new-key" readonly autocomplete="off" spellcheck="false">
+                                            <button type="button" class="btn btn-ghost" id="network-api-hide-key">Hide</button>
+                                        </div>
+                                        <small>Send this in the <code>X-TTS-Story-API-Key</code> header from your script. Use HTTPS for remote access.</small>
+                                    </div>
+                                </fieldset>
+                                <p id="network-api-status" class="help-text" role="status" aria-live="polite"></p>
                             </div>
                             <label class="toggle-card" for="remote-engine-management-enabled">
                                 <span class="toggle-card-text"><span class="toggle-card-title">Allow authenticated remote engine management</span><span class="toggle-card-desc">Must first be enabled from localhost or in the local config file.</span></span>
@@ -2392,12 +2448,13 @@
                                     <h2 class="settings-section-title" id="settings-llm-title">Text prep (LLM)</h2>
                                     <button type="button" class="help-icon" data-help-id="settings-llm" aria-label="Help: Text prep (LLM)">?</button>
                                 </div>
-                                <p class="settings-section-desc">Use Gemini, Atlas Cloud, OpenRouter, or a local LLM (LM Studio / Ollama) to clean up or tag text before TTS.</p>
+                                <p class="settings-section-desc">Use Claude, Gemini, Atlas Cloud, OpenRouter, or a local LLM to clean up or tag text before TTS.</p>
                             </div>
                             <div class="settings-grid-2">
                                 <div class="form-group">
                                     <label for="llm-provider">Primary provider</label>
                                     <select id="llm-provider">
+                                        <option value="anthropic">Claude / Anthropic (cloud)</option>
                                         <option value="gemini">Gemini (cloud)</option>
                                         <option value="atlas">Atlas Cloud (cloud)</option>
                                         <option value="openrouter">OpenRouter (cloud)</option>
@@ -2486,6 +2543,41 @@
                                 <div class="settings-card-actions" id="atlas-cloud-models-actions">
                                     <button type="button" id="fetch-atlas-cloud-models-btn" class="btn btn-ghost btn-sm">Fetch Atlas models</button>
                                     <span id="atlas-cloud-models-status" class="help-text"></span>
+                                </div>
+                            </div>
+                            <div class="settings-card" id="llm-anthropic-settings">
+                                <div class="settings-card-head">
+                                    <h4 class="settings-card-title">Claude / Anthropic</h4>
+                                    <p class="help-text">Uses your Claude Console API credits directly. Manuscript text is sent to Anthropic.</p>
+                                </div>
+                                <div class="settings-form-grid">
+                                    <div class="form-group">
+                                        <label for="anthropic-api-key">Claude Console API key</label>
+                                        <input type="password" id="anthropic-api-key" autocomplete="off" placeholder="Enter your Anthropic API key">
+                                        <small><a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">Create or manage a Console API key</a></small>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="anthropic-model">Model</label>
+                                        <select id="anthropic-model"><option value="">Fetch models to choose</option></select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="anthropic-timeout">Timeout (seconds)</label>
+                                        <input type="number" id="anthropic-timeout" min="10" max="1800" step="10" value="300">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="anthropic-max-tokens">Max output tokens</label>
+                                        <input type="number" id="anthropic-max-tokens" min="256" max="64000" step="256" value="8192">
+                                        <small>Incomplete responses are rejected. Reduce chunk size if output is truncated.</small>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="anthropic-workspace-id">Workspace ID (optional)</label>
+                                        <input type="text" id="anthropic-workspace-id" placeholder="Only for keys that require a workspace">
+                                        <small>Leave blank for an API key scoped to your Console workspace.</small>
+                                    </div>
+                                </div>
+                                <div class="settings-card-actions">
+                                    <button type="button" id="fetch-anthropic-models-btn" class="btn btn-ghost btn-sm">Fetch Claude models</button>
+                                    <span id="anthropic-models-status" class="help-text"></span>
                                 </div>
                             </div>
                             <div class="settings-card" id="llm-openrouter-settings">
@@ -2776,15 +2868,13 @@
     </div>
 
     <div class="modal-overlay hidden" id="engine-first-run-overlay">
-        <div class="modal hidden engine-first-run-modal" id="engine-first-run-modal" role="dialog" aria-modal="true" aria-labelledby="engine-first-run-title">
+        <div class="modal hidden engine-first-run-modal" id="engine-first-run-modal" role="dialog" aria-modal="true" aria-labelledby="engine-first-run-title" aria-describedby="engine-first-run-message">
             <div class="modal-header">
-                <h3 id="engine-first-run-title">Preparing this TTS engine</h3>
+                <h3 id="engine-first-run-title">Preparing the model</h3>
                 <button type="button" class="modal-close" id="engine-first-run-close" aria-label="Close">&times;</button>
             </div>
             <div class="modal-body">
-                <p><strong>Your audio job has been submitted successfully.</strong></p>
-                <p id="engine-first-run-message">This engine may need to download additional model files and prepare its runtime before generating its first audio.</p>
-                <p class="help-text">The first run can take several minutes and may appear quiet while files download or models load. Keep TTS-Story running and monitor the Job Queue. Later generations with this engine should start much faster.</p>
+                <p id="engine-first-run-message">On first use, TTS-Story may download and prepare supporting files for this model. Audio synthesis will continue automatically when setup is complete.</p>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-primary" id="engine-first-run-ok">Got it</button>
@@ -3257,15 +3347,16 @@
         </div>
     </div>
 
+    <script src="/static/js/api-access.js?v=1"></script>
     <script src="/static/js/help.js?v=4"></script>
     <script src="/static/js/localai-models.js?v=1"></script>
-    <script src="/static/js/main.js?v=101"></script>
+    <script src="/static/js/main.js?v=104"></script>
     <script src="/static/js/breeze-api.js?v=5"></script>
-    <script src="/static/js/gemini-tts.js?v=13"></script>
+    <script src="/static/js/gemini-tts.js?v=14"></script>
     <script src="/static/js/queue.js?v=9"></script>
-<script src="/static/js/library.js?v=65"></script>
-    <script src="/static/js/voice-manager.js?v=19"></script>
-<script src="/static/js/settings.js?v=38"></script>
+<script src="/static/js/library.js?v=67"></script>
+<script src="/static/js/voice-manager.js?v=20"></script>
+<script src="/static/js/settings.js?v=44"></script>
     <script src="/static/js/tutorial.js?v=10"></script>
     <script src="/static/js/studio.js?v=1"></script>
     <script src="/static/js/manuscript-view.js?v=1"></script>

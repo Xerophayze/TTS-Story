@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Unlock TTS-Story</title>
+    <link rel="stylesheet" href="/static/css/style.css?v=48">
+    <link rel="stylesheet" href="/static/css/api-access.css?v=1">
+</head>
+<body class="api-unlock">
+    <main class="api-unlock-card">
+        <h1>Unlock TTS-Story</h1>
+        {% if key_configured %}
+        <p>This installation requires a network API key. Ask the administrator for it if you do not have one.</p>
+        {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+        <form method="post" action="/api/access/session">
+            <div class="form-group">
+                <label for="network-signin-key">Network API key</label>
+                <input id="network-signin-key" name="api_key" type="password" required maxlength="128" autocomplete="current-password">
+            </div>
+            <button class="btn btn-primary" type="submit">Unlock</button>
+        </form>
+        {% else %}
+        <p>No network API key is configured. On the computer running TTS-Story, open Settings → Network &amp; remote admin to generate one.</p>
+        {% endif %}
+        <p><a href="https://github.com/Xerophayze/TTS-Story/blob/main/docs/help/developers/api-reference.md">API Reference</a></p>
+    </main>
+</body>
+</html>

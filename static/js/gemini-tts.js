@@ -8,7 +8,19 @@ window.ensureGeminiVoiceOption = (select, id) => {
 };
 const geminiTtsDefaults = {api_key: '', default_voice: 'Kore', instructions: '', timeout: 180, max_parallel: 1, chunk_size: 1000};
 const geminiTtsInput = key => document.getElementById('gemini-tts-' + key.replaceAll('_', '-'));
+function renderGeminiSettingsVoices(voices) {
+    const select = geminiTtsInput('default_voice');
+    if (!select) return;
+    const value = select.value || 'Kore';
+    select.replaceChildren(...voices.map(v => new Option(v.display_name, v.short_name)));
+    window.ensureGeminiVoiceOption(select, value);
+    select.value = value;
+}
+let geminiHasDraftCatalog = false;
+let geminiSettingsKeyEdited = false;
 window.loadGeminiTtsSettings = settings => {
+    geminiHasDraftCatalog = false;
+    geminiSettingsKeyEdited = false;
     for (const [key, fallback] of Object.entries(geminiTtsDefaults)) {
         if (key === 'default_voice' && geminiTtsInput(key)) {
             const voice = settings.gemini_tts_default_voice || 'Kore';
@@ -18,6 +30,12 @@ window.loadGeminiTtsSettings = settings => {
         }
         if (geminiTtsInput(key)) geminiTtsInput(key).value = settings['gemini_tts_' + key] ?? fallback;
     }
+};
+window.refreshGeminiCatalogAfterSettingsSave = () => {
+    if (!geminiSettingsKeyEdited && !geminiHasDraftCatalog) return;
+    geminiSettingsKeyEdited = false;
+    geminiHasDraftCatalog = false;
+    void window.loadGeminiTtsCatalog(true);
 };
 window.collectGeminiTtsSettings = () => Object.fromEntries(Object.entries(geminiTtsDefaults).map(([key, fallback]) => {
     const raw = geminiTtsInput(key)?.value ?? fallback;
@@ -33,13 +51,7 @@ window.loadGeminiTtsCatalog = (refresh = false) => {
         window.geminiTtsVoices = data.voices || [];
         window.renderGeminiVoiceManager?.();
         if (data.warning) showNotification(data.warning, 'warning');
-        const select = geminiTtsInput('default_voice');
-        if (select) {
-            const value = select.value || 'Kore';
-            select.replaceChildren(...data.voices.map(v => new Option(v.display_name, v.short_name)));
-            window.ensureGeminiVoiceOption(select, value);
-            select.value = value;
-        }
+        if (!geminiSettingsKeyEdited && !geminiHasDraftCatalog) renderGeminiSettingsVoices(data.voices || []);
         if (window.isGeminiTtsEngine(getSelectedJobEngine())) {
             populateVoiceSelects();
             populateDefaultVoiceSelect();
@@ -70,17 +82,30 @@ document.addEventListener('DOMContentLoaded', () => {
         } finally { button.disabled = false; }
     });
     document.getElementById('gemini-voices-filter')?.addEventListener('input', () => window.renderGeminiVoiceManager());
+    geminiTtsInput('api_key')?.addEventListener('input', () => {
+        geminiHasDraftCatalog = false;
+        geminiSettingsKeyEdited = true;
+        renderGeminiSettingsVoices(window.geminiTtsVoices.filter(v => !v.designed));
+        document.getElementById('gemini-tts-status').textContent = '';
+    });
     document.getElementById('gemini-tts-test')?.addEventListener('click', async event => {
         const button = event.currentTarget;
         const status = document.getElementById('gemini-tts-status');
         button.disabled = true;
-        status.textContent = 'Checking model access…';
+        const key = geminiTtsInput('api_key').value.trim();
+        status.textContent = 'Checking model access and loading voices…';
         try {
-            const response = await fetch('/api/gemini-tts/test', {method: 'POST',
+            const response = await fetch('/api/gemini-tts/catalog', {method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({api_key: geminiTtsInput('api_key').value})});
+                body: JSON.stringify({api_key: key})});
             const data = await response.json();
-            status.textContent = data.success ? data.message : data.error;
+            if (geminiTtsInput('api_key').value.trim() !== key) return;
+            if (!data.success) { status.textContent = data.error || 'Could not load the catalog.'; return; }
+            geminiHasDraftCatalog = true;
+            renderGeminiSettingsVoices(data.voices);
+            const count = data.models.filter(model => model.available).length;
+            status.textContent = [`${count} TTS models verified; ${data.voices.length} voices loaded.`,
+                ...data.warnings, 'Save Settings to use this key in projects. No audio generated.'].join(' ');
         } catch { status.textContent = 'Connection test failed. Check that the backend is running.'; }
         finally { button.disabled = false; }
     });

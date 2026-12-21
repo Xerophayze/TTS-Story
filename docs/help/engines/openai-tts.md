@@ -1,27 +1,27 @@
 # OpenAI-compatible TTS
 
-This cloud engine can use OpenAI's speech API or another service that implements the same `/audio/speech` request format.
+This engine supports the OpenAI Realtime API and OpenAI-compatible `/audio/speech` endpoints. OpenAI’s hosted legacy speech models are [scheduled to retire January 6, 2027](https://developers.openai.com/api/docs/deprecations). That schedule does not affect third-party endpoints.
 
 ## Connect the service
 
 ![Settings → Engines list where OpenAI TTS is listed under Cloud · remote](../../../static/help/screenshots/engine-settings-navigation.png)
 
 1. Open [Settings → Engines](app:settings/openai-tts) and select **OpenAI TTS**.
-2. For OpenAI, enter your API key and leave the base URL at `https://api.openai.com/v1`.
-3. For a compatible provider, enter its base URL or full `/audio/speech` URL. A local service may not require a key.
-4. Enter the model and default voice, click **Save provider**, and generate a short preview before starting a long job.
+2. For OpenAI, enter your API key and leave the base URL at `https://api.openai.com/v1`. Click **Test connection & load models and voices** to check which supported speech models the key can see. This does not synthesize audio, test billing, or save the key.
+3. For a compatible provider, enter its base URL or full `/audio/speech` URL and its model and voice IDs. A local service may not require a key. There is no standard catalog for compatible services, so the catalog button does not send the key to that endpoint.
+4. Choose a model and voice, click **Save provider**, and generate a short preview before starting a long job. For OpenAI’s hosted replacement, select **GPT-Realtime 2.1 mini (experimental narration)**. Existing settings are not switched automatically.
 
 ## Voices and models
 
-The voice selector includes OpenAI's built-in voice names. You can add comma-separated provider voice IDs in **Additional voice IDs**. An OpenAI custom voice ID beginning with `voice_` is sent in the custom-voice object format; other names are sent as ordinary voice strings for broad endpoint compatibility.
+The voice selector includes the documented presets for the selected model. Enter additional provider IDs in **Additional voice IDs**. The catalog does not enumerate custom OpenAI voices. An ID beginning with `voice_` is sent as a custom-voice object; other compatible provider names are sent as strings.
 
-OpenAI custom voice creation is not a general voice-cloning feature. It requires an eligible account, an audio sample, and a separate recorded consent workflow. TTS-Story does not create consent records or custom voices; after an eligible user creates a voice through OpenAI, its `voice_...` ID can be added here and used for generation.
+TTS-Story does not create OpenAI custom voices. Eligible users can add the `voice_...` ID of a sample-based voice created through OpenAI’s consent workflow. Prompt-designed GPT-Live voices are not supported here.
 
-The model field is editable because compatible providers may expose different model names. Voice instructions work only with models that support them; legacy `tts-1` models ignore instructions.
+The model field is editable for compatible providers. Voice instructions work only with models that support them. Realtime is a conversational model, so TTS-Story compares each returned transcript with the passage and rejects chunks that differ. Even a harmless difference in spelling or number formatting can fail this check. For long productions, test short representative passages or use a dedicated TTS engine.
 
 ## Speed and voice effects
 
-Speaker speed is sent directly as the API's native `speed` value. TTS-Story applies pitch and tone to the returned WAV without applying speed a second time, so previews, full generation, and Library regeneration use the same pacing rule.
+Speaker speed is applied by the provider up to its supported limit. For Realtime speeds above 1.5×, TTS-Story applies the remaining adjustment locally along with pitch and tone.
 
 ## Troubleshooting
 

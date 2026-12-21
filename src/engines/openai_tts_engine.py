@@ -1,4 +1,4 @@
-"""OpenAI and OpenAI-compatible text-to-speech REST adapter."""
+"""OpenAI Realtime and OpenAI-compatible speech adapters."""
 from __future__ import annotations
 
 import time
@@ -11,6 +11,7 @@ import requests
 from ..audio_effects import VoiceFXSettings
 from .base import EngineCapabilities, TtsEngineBase, VoiceAssignment
 from .cloud_audio import CloudAudioError, apply_wav_effects, audio_bytes_to_wav
+from .openai_realtime import REALTIME_MODEL, REALTIME_VOICES, RealtimeNarrationError, render_realtime_wav
 
 
 DEFAULT_OPENAI_TTS_BASE_URL = "https://api.openai.com/v1"
@@ -20,6 +21,28 @@ OPENAI_TTS_VOICES = (
     "alloy", "ash", "ballad", "coral", "echo", "fable", "onyx",
     "nova", "sage", "shimmer", "verse", "marin", "cedar",
 )
+LEGACY_TTS_VOICES = tuple(v for v in OPENAI_TTS_VOICES if v not in {"ballad", "verse", "marin", "cedar"})
+OPENAI_TTS_MODELS = (
+    (REALTIME_MODEL, "GPT-Realtime 2.1 mini (experimental narration)"),
+    ("gpt-4o-mini-tts", "GPT-4o mini TTS (legacy)"),
+    ("gpt-4o-mini-tts-2025-12-15", "GPT-4o mini TTS (2025-12-15, legacy)"),
+    ("gpt-4o-mini-tts-2025-03-20", "GPT-4o mini TTS (2025-03-20, legacy)"),
+    ("tts-1", "TTS-1 (legacy)"),
+    ("tts-1-hd", "TTS-1 HD (legacy)"),
+)
+
+
+def is_official_openai_tts(base_url: str) -> bool:
+    root = str(base_url or DEFAULT_OPENAI_TTS_BASE_URL).strip().rstrip("/")
+    return root.lower() in {DEFAULT_OPENAI_TTS_BASE_URL, f"{DEFAULT_OPENAI_TTS_BASE_URL}/audio/speech"}
+
+
+def openai_tts_presets(model: str, official: bool) -> tuple[str, ...]:
+    if official and model == REALTIME_MODEL:
+        return REALTIME_VOICES
+    if official and model in {"tts-1", "tts-1-hd"}:
+        return LEGACY_TTS_VOICES
+    return OPENAI_TTS_VOICES
 
 
 class OpenAITTSError(RuntimeError):
@@ -53,6 +76,7 @@ class OpenAITTSEngine(TtsEngineBase):
         super().__init__(device="cloud")
         self.api_key = str(api_key or "").strip()
         raw_url = str(base_url or DEFAULT_OPENAI_TTS_BASE_URL).strip().rstrip("/")
+        self.official = is_official_openai_tts(raw_url)
         if not raw_url.startswith(("https://", "http://")):
             raise OpenAITTSError("The OpenAI-compatible endpoint must begin with http:// or https://.")
         if raw_url.endswith("/audio/speech"):
@@ -208,23 +232,33 @@ class OpenAITTSEngine(TtsEngineBase):
             if language:
                 payload["language"] = language
         instructions = str(extra.get("instructions") or self.instructions).strip()
-        if instructions:
+        if instructions and not (self.official and model in {"tts-1", "tts-1-hd"}):
             payload["instructions"] = instructions
 
-        response = self._request_with_retries("POST", self.speech_url, headers=self.headers, json=payload)
         try:
-            wav = self._audio_converter(
-                bytes(response.content or b""), input_format="wav", sample_rate=None, channels=1
-            )
+            local_speed = 1.0
+            if self.official and model == REALTIME_MODEL:
+                if not self.api_key:
+                    raise OpenAITTSError("An OpenAI API key is required for Realtime narration.")
+                if voice not in REALTIME_VOICES and not voice.startswith("voice_"):
+                    raise OpenAITTSError("Choose a Realtime preset or a compatible custom OpenAI voice ID.")
+                native_speed = min(speed, 1.5)
+                wav = render_realtime_wav(self.api_key, clean_text, payload["voice"], instructions,
+                                          speed=native_speed, timeout=self.timeout)
+                local_speed = speed / native_speed
+            else:
+                response = self._request_with_retries("POST", self.speech_url, headers=self.headers, json=payload)
+                wav = self._audio_converter(
+                    bytes(response.content or b""), input_format="wav", sample_rate=None, channels=1
+                )
             original_fx = VoiceFXSettings.from_payload(assignment.fx_payload)
-            # Speed is native to the endpoint; only apply pitch/tone locally.
             fx = VoiceFXSettings(
                 pitch_semitones=original_fx.pitch_semitones if original_fx else 0.0,
-                speed=1.0,
+                speed=local_speed,
                 tone=original_fx.tone if original_fx else "neutral",
             )
             return apply_wav_effects(wav, None if fx.is_identity() else fx)
-        except CloudAudioError as exc:
+        except (CloudAudioError, RealtimeNarrationError) as exc:
             raise OpenAITTSError(str(exc)) from exc
 
     def _request_with_retries(self, method: str, url: str, **kwargs: Any) -> Any:

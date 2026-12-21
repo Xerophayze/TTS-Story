@@ -3,16 +3,45 @@ Replicate API  - Cloud-based TTS using Replicate
 """
 import logging
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from threading import Lock
-from typing import Dict, List, Optional, Tuple
+from tempfile import TemporaryDirectory
+from typing import Dict, List, Optional
 
 import replicate
 import requests
 import soundfile as sf
 
 from .audio_effects import AudioPostProcessor, VoiceFXSettings
+
+
+REPLICATE_KOKORO_MODEL = "jaaari/kokoro-82m:f559560eb822dc509045f3921a1921234918b91739db4bf3daab2169b71c7a13"
+REPLICATE_KOKORO_DEFAULT_VOICE = "af_bella"
+# The pinned provider version has a different voice enum from local Kokoro.
+REPLICATE_KOKORO_VOICES = (
+    "af_alloy", "af_aoede", "af_bella", "af_jessica", "af_kore", "af_nicole", "af_nova", "af_river", "af_sarah", "af_sky",
+    "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx", "am_puck",
+    "bf_alice", "bf_emma", "bf_isabella", "bf_lily", "bm_daniel", "bm_fable", "bm_george", "bm_lewis",
+    "ff_siwis", "hf_alpha", "hf_beta", "hm_omega", "hm_psi", "if_sara", "im_nicola",
+    "jf_alpha", "jf_gongitsune", "jf_nezumi", "jf_tebukuro", "jm_kumo",
+    "zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi", "zm_yunjian", "zm_yunxi", "zm_yunxia", "zm_yunyang",
+)
+
+
+def replicate_kokoro_voice_catalog():
+    """Return the pinned schema without contacting Replicate when a picker opens."""
+    labels = {'a': 'American English', 'b': 'British English', 'f': 'French', 'h': 'Hindi',
+              'i': 'Italian', 'j': 'Japanese', 'z': 'Mandarin Chinese'}
+    return {code: {'lang_code': code, 'language': label,
+                   'voices': [voice for voice in REPLICATE_KOKORO_VOICES if voice.startswith(code)]}
+            for code, label in labels.items()}
+
+
+def require_replicate_kokoro_voice(voice, speaker=None):
+    chosen = str(voice or '').strip() or REPLICATE_KOKORO_DEFAULT_VOICE
+    if chosen not in REPLICATE_KOKORO_VOICES:
+        target = f" for {speaker}" if speaker else ""
+        raise ValueError(f"Voice '{chosen}' is not available on Kokoro · Replicate. Select a hosted Kokoro voice{target}.")
+    return chosen
 
 
 class ReplicateAPI:
@@ -31,7 +60,7 @@ class ReplicateAPI:
         self.api_key = api_key
         self.client = replicate.Client(api_token=api_key)
         # Use jaaari's model with specific version hash
-        self.model = "jaaari/kokoro-82m:f559560eb822dc509045f3921a1921234918b91739db4bf3daab2169b71c7a13"
+        self.model = REPLICATE_KOKORO_MODEL
         self.post_processor = AudioPostProcessor()
         
         logging.info("Replicate API client initialized")
@@ -43,7 +72,10 @@ class ReplicateAPI:
         speed: float = 1.0,
         output_path: Optional[str] = None,
         fx_settings: Optional[VoiceFXSettings] = None,
-    ) -> str:
+        *,
+        lang_code: Optional[str] = None,
+        sample_rate: Optional[int] = None,
+    ) -> str | bytes:
         """
         Generate audio using Replicate API
         
@@ -54,8 +86,9 @@ class ReplicateAPI:
             output_path: Optional path to save audio
             
         Returns:
-            URL or path to generated audio
+            WAV bytes for a preview, or the output path for a batch chunk.
         """
+        voice = require_replicate_kokoro_voice(voice)
         logging.info(f"Generating audio via Replicate: voice={voice}, speed={speed}")
         
         try:
@@ -77,8 +110,11 @@ class ReplicateAPI:
                 self._download_audio(audio_url, output_path)
                 self._apply_fx_to_file(output_path, fx_settings)
                 return output_path
-            else:
-                return audio_url
+            with TemporaryDirectory(prefix='tts-replicate-preview-') as directory:
+                wav_path = Path(directory) / 'preview.wav'
+                self._download_audio(audio_url, str(wav_path))
+                self._apply_fx_to_file(str(wav_path), fx_settings)
+                return wav_path.read_bytes()
                 
         except Exception as e:
             logging.error(f"Replicate API error: {e}")
@@ -94,12 +130,11 @@ class ReplicateAPI:
         """
         logging.debug(f"Downloading audio from {url}")
         
-        response = requests.get(url, stream=True)
-        response.raise_for_status()
-        
-        with open(output_path, 'wb') as f:
-            for chunk in response.iter_content(chunk_size=8192):
-                f.write(chunk)
+        with requests.get(str(url), stream=True, timeout=(8, 60)) as response:
+            response.raise_for_status()
+            with open(output_path, 'wb') as f:
+                for chunk in response.iter_content(chunk_size=8192):
+                    f.write(chunk)
                 
         logging.debug(f"Audio downloaded to {output_path}")
 
@@ -146,18 +181,9 @@ class ReplicateAPI:
             chunks = segment["chunks"]
             
             # Get voice for this speaker
-            voice_info = voice_config.get(speaker)
-            if not voice_info:
-                voice_info = voice_config.get("default", {
-                    "voice": "af_heart",
-                    "lang_code": "a"
-                })
-            voice_info = voice_info or {
-                "voice": "af_heart",
-                "lang_code": "a"
-            }
-            
-            voice = voice_info["voice"]
+            default_info = voice_config.get("default") or {}
+            voice_info = voice_config.get(speaker) or default_info
+            voice = require_replicate_kokoro_voice(voice_info.get("voice") or default_info.get("voice"), speaker)
             fx_settings = VoiceFXSettings.from_payload(voice_info.get("fx"))
             
             for chunk_idx, chunk_text in enumerate(chunks):
@@ -364,18 +390,4 @@ class ReplicateAPI:
         Returns:
             List of voice names
         """
-        # These are the voices available on Replicate (from API schema)
-        return [
-            "af_alloy", "af_aoede", "af_bella", "af_jessica", "af_kore",
-            "af_nicole", "af_nova", "af_river", "af_sarah", "af_sky",
-            "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam",
-            "am_michael", "am_onyx", "am_puck",
-            "bf_alice", "bf_emma", "bf_isabella", "bf_lily",
-            "bm_daniel", "bm_fable", "bm_george", "bm_lewis",
-            "ff_siwis",
-            "hf_alpha", "hf_beta", "hm_omega", "hm_psi",
-            "if_sara", "im_nicola",
-            "jf_alpha", "jf_gongitsune", "jf_nezumi", "jf_tebukuro", "jm_kumo",
-            "zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi",
-            "zm_yunjian", "zm_yunxi", "zm_yunxia", "zm_yunyang"
-        ]
+        return list(REPLICATE_KOKORO_VOICES)

@@ -1,8 +1,7 @@
 """
 TTS-Story - Web-based TTS application
 """
-from flask import Flask, render_template, request, jsonify, send_file, Response, abort
-from flask_cors import CORS
+from flask import Flask, render_template, request, jsonify, send_file, Response, abort, redirect
 import base64
 import asyncio
 import webbrowser
@@ -32,14 +31,16 @@ import zipfile
 import uuid
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta
 from functools import lru_cache, wraps
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
+from urllib.parse import urlsplit
 from werkzeug.utils import secure_filename
+from werkzeug.security import check_password_hash, generate_password_hash
 import soundfile as sf
 
 from src.audio_effects import VoiceFXSettings
@@ -57,6 +58,7 @@ from src.custom_voice_store import (
     save_custom_voice,
 )
 from src.document_extractor import extract_text_from_file, get_supported_formats
+from src.docker_runtime import ipv4_default_gateway
 from src.help_center import create_help_blueprint
 from src.library_metadata import (
     can_reuse_active_review_job,
@@ -67,6 +69,7 @@ from src.library_metadata import (
 )
 from src.library_cleanup import remove_directory_with_retries
 from src.json_storage import write_json_atomic
+from src import api_access, designed_voice_automation as voice_api
 from src.pause_markers import (
     pause_seconds_for_text,
     sanitize_display_title,
@@ -85,6 +88,7 @@ from src.openrouter_processor import (
     DEFAULT_OPENROUTER_BASE_URL,
     DEFAULT_OPENROUTER_MODEL,
 )
+from src.anthropic_processor import AnthropicProcessor, AnthropicProcessorError
 from src.local_llm_processor import (
     DEFAULT_LOCAL_LLM_BASE_URLS,
     LocalLLMProcessor,
@@ -92,7 +96,7 @@ from src.local_llm_processor import (
     LLM_PROVIDER_LMSTUDIO,
     LLM_PROVIDER_OLLAMA,
 )
-from src.replicate_api import ReplicateAPI
+from src.replicate_api import ReplicateAPI, replicate_kokoro_voice_catalog, require_replicate_kokoro_voice
 from src.system_tools import find_system_tool
 from src.text_processor import TextProcessor
 from src.engines import TtsEngineBase
@@ -155,8 +159,11 @@ from src.engines.openai_tts_engine import (
     DEFAULT_OPENAI_TTS_BASE_URL,
     DEFAULT_OPENAI_TTS_MODEL,
     DEFAULT_OPENAI_TTS_VOICE,
-    OPENAI_TTS_VOICES,
+    OPENAI_TTS_MODELS,
+    is_official_openai_tts,
+    openai_tts_presets,
 )
+from src.engines.openai_realtime import REALTIME_MODEL
 from src.engines.localai_tts_engine import DEFAULT_LOCALAI_TTS_BASE_URL, LocalAITTSEngine
 from src.engines.breeze_api_engine import BreezeAPIEngine, BreezeAPIError
 from src.engines.gemini_tts_engine import GeminiTTSEngine, GEMINI_TTS_MODELS, GEMINI_TTS_VOICES
@@ -194,11 +201,29 @@ logging.getLogger('werkzeug').setLevel(logging.WARNING)
 
 # Initialize Flask app
 app = Flask(__name__)
-CORS(app)
+app.config['TTS_STORY_CONTAINER_MODE'] = False
+app.config['TTS_STORY_CONTAINER_ADMIN_GATEWAY'] = None
+app.config['TTS_STORY_LAN_MODE'] = False
+app.config['TTS_STORY_LAN_PASSWORD'] = ''
+app.config['TTS_STORY_LAN_PASSWORD_HASH'] = ''
+app.config['TTS_STORY_PUBLIC_ORIGIN'] = ''
 app.register_blueprint(create_help_blueprint())
 
+NETWORK_API_PATH_PREFIXES = ('/api/', '/static/audio/', '/static/samples/')
+
+
+@app.after_request
+def _security_response_headers(response):
+    response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    response.headers.setdefault('X-Frame-Options', 'DENY')
+    response.headers.setdefault('Referrer-Policy', 'no-referrer')
+    if request.path.startswith(NETWORK_API_PATH_PREFIXES):
+        response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
 # Configuration
-CONFIG_FILE = "config.json"
+CONFIG_FILE = os.environ.get("TTS_STORY_CONFIG_FILE", "config.json")
 # Use Flask's static folder so paths stay correct even when the server is launched
 # from a different working directory.
 OUTPUT_DIR = Path(app.static_folder) / "audio"
@@ -229,7 +254,8 @@ ENGINE_INSTALL_JOBS: Dict[str, Dict[str, Any]] = {}
 SERVER_INSTANCE_ID = uuid.uuid4().hex
 SERVER_RESTART_EXIT_CODE = 75
 
-ENGINE_INSTALL_GENERATION_IDS = {
+# Local engines that may fetch model assets on first use, grouped by installer.
+MODEL_DOWNLOAD_ENGINE_IDS_BY_INSTALL = {
     "kokoro": {"kokoro"},
     "chatterbox_turbo_local": {"chatterbox_turbo_local"},
     "voxcpm_local": {"voxcpm_local"},
@@ -239,15 +265,15 @@ ENGINE_INSTALL_GENERATION_IDS = {
     "kitten_tts": {"kitten_tts"},
     "index_tts": {"index_tts"},
     "dots_tts": {"dots_tts"},
-    "edge_tts": {"edge_tts"},
     "audio8_tts": {"audio8_tts"},
     "breeze_tts_2": {"breeze_tts_2"},
 }
+MODEL_DOWNLOAD_ENGINE_IDS = frozenset().union(*MODEL_DOWNLOAD_ENGINE_IDS_BY_INSTALL.values())
 PROJECTS_LOCK = threading.RLock()
 JOB_METADATA_FILENAME = "metadata.json"
 DEFAULT_GEMINI_MODEL = "gemini-1.5-flash"
 DEFAULT_LLM_PROVIDER = "gemini"
-SUPPORTED_LLM_PROVIDERS = ("gemini", "atlas", "openrouter", "local")
+SUPPORTED_LLM_PROVIDERS = ("gemini", "atlas", "openrouter", "anthropic", "local")
 LIBRARY_CACHE_TTL = 60  # seconds; application writes invalidate immediately
 MIN_CHATTERBOX_PROMPT_SECONDS = 5.0
 MIN_VOICE_DESIGN_PREVIEW_SECONDS = 10.0
@@ -308,6 +334,11 @@ DEFAULT_CONFIG = {
     "openrouter_base_url": DEFAULT_OPENROUTER_BASE_URL,
     "openrouter_model": DEFAULT_OPENROUTER_MODEL,
     "openrouter_timeout": 120,
+    "anthropic_api_key": "",
+    "anthropic_model": "",
+    "anthropic_workspace_id": "",
+    "anthropic_timeout": 300,
+    "anthropic_max_tokens": 8192,
     "azure_speech_key": "",
     "azure_speech_region": "",
     "azure_speech_default_voice": DEFAULT_AZURE_SPEECH_VOICE,
@@ -524,9 +555,16 @@ DEFAULT_CONFIG = {
     "cleanup_vram_after_job": False,
     "remote_engine_management_enabled": False,
     "remote_engine_management_token": "",
+    "lan_access_enabled": False,
+    "lan_access_risk_acknowledged": False,
+    "lan_password_hash": "",
+    api_access.MODE_SETTING: api_access.TRUSTED_NETWORK,
+    api_access.HASH_SETTING: "",
 }
 
 SECRET_CONFIG_KEYS = {
+    "lan_password_hash",
+    "anthropic_api_key",
     "atlas_cloud_api_key",
     "openrouter_api_key",
     "gemini_api_key",
@@ -541,6 +579,7 @@ SECRET_CONFIG_KEYS = {
     "gemini_tts_api_key",
     "huggingface_token",
     "remote_engine_management_token",
+    api_access.HASH_SETTING,
 }
 
 POCKET_TTS_PRESET_VOICES = [
@@ -1483,22 +1522,120 @@ library_cache = {
     "items": None,
     "timestamp": 0.0,
 }
+_LIBRARY_INDEX_LOCK = threading.RLock()
+_LIBRARY_INDEX_STATE = {"running": False, "generation": 0, "error": None, "root": None}
+LIBRARY_INDEX_PATH = JOBS_DATA_DIR / "library-index.sqlite3"
+
+
+def _safe_job_child(root: Path, job_id: str) -> Path:
+    """Return a direct child of root, rejecting traversal and escaping symlinks."""
+    if not isinstance(job_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", job_id):
+        raise ValueError("Invalid job identifier")
+    if re.fullmatch(r'(?i:con|prn|aux|nul|com[1-9]|lpt[1-9])', job_id):
+        raise ValueError("Invalid job identifier")
+    resolved_root = root.resolve()
+    candidate = resolved_root / job_id
+    child = candidate.resolve()
+    if child.parent != resolved_root or os.path.normcase(str(child)) != os.path.normcase(str(candidate)):
+        raise ValueError("Job path escapes its allowed directory")
+    return child
+
+
+def _safe_job_file(job_dir: Path, relative: str) -> Path:
+    """Resolve a job-relative file without following paths outside the job."""
+    rel = Path(relative)
+    if rel.is_absolute() or '..' in rel.parts:
+        raise ValueError('Invalid file path')
+    root = job_dir.resolve()
+    result = (root / rel).resolve()
+    if result == root or root not in result.parents:
+        raise ValueError('Invalid file path')
+    return result
+
+
+@app.before_request
+def _protect_browser_and_network_access():
+    """Block cross-origin browser requests and DNS rebinding on local installs."""
+    try:
+        host = urlsplit('//' + request.host).hostname
+        container_mode = app.config['TTS_STORY_CONTAINER_MODE']
+        local_host = host in {'localhost', '127.0.0.1', '::1'}
+        public_origin = app.config['TTS_STORY_PUBLIC_ORIGIN']
+        if container_mode and not local_host and request.host.lower() != urlsplit(public_origin).netloc.lower():
+            return jsonify({'success': False, 'error': 'Invalid host for container access'}), 403
+        if not container_mode and not app.config['TTS_STORY_LAN_MODE']:
+            if not local_host:
+                return jsonify({'success': False, 'error': 'Invalid host for local access'}), 403
+            if request.remote_addr not in {'127.0.0.1', '::1'}:
+                return jsonify({'success': False, 'error': 'Remote access is not enabled'}), 403
+            if any(request.headers.get(name) for name in ('Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host', 'X-Real-IP')):
+                return jsonify({'success': False, 'error': 'Forwarded access requires LAN mode'}), 403
+        origin = request.headers.get('Origin')
+        expected = public_origin if public_origin and not (container_mode and local_host) else request.host_url.rstrip('/')
+        if origin and origin.rstrip('/') != expected.rstrip('/'):
+            return jsonify({'success': False, 'error': 'Cross-origin requests are not allowed'}), 403
+        if request.headers.get('Sec-Fetch-Site', '').lower() == 'cross-site':
+            return jsonify({'success': False, 'error': 'Cross-site requests are not allowed'}), 403
+        password = app.config['TTS_STORY_LAN_PASSWORD']
+        password_hash = app.config['TTS_STORY_LAN_PASSWORD_HASH']
+        if container_mode and request.endpoint == 'container_health' and _is_direct_loopback_request() and local_host:
+            return None
+        if (container_mode or app.config['TTS_STORY_LAN_MODE']) and (password or password_hash):
+            credentials = request.authorization
+            valid_password = False
+            if credentials and credentials.type.lower() == 'basic' and credentials.username == 'tts':
+                supplied = credentials.password or ''
+                valid_password = (hmac.compare_digest(supplied.encode('utf-8'), password.encode('utf-8'))
+                                  if password else check_password_hash(password_hash, supplied))
+            if not valid_password:
+                return Response('Authentication required', 401, {'WWW-Authenticate': 'Basic realm="TTS-Story", charset="UTF-8"'})
+    except (ValueError, UnicodeError):
+        return jsonify({'success': False, 'error': 'Invalid request headers'}), 400
+    return None
+
+
+@app.before_request
+def _require_network_api_access():
+    """Run after existing network, Origin, and optional Basic-auth checks."""
+    if not request.path.startswith(NETWORK_API_PATH_PREFIXES) or request.endpoint == 'network_api_session':
+        return None
+    if _network_api_is_local() or _network_api_authenticated(load_config()):
+        return None
+    response = jsonify(success=False, error='A valid TTS-Story network API key is required.',
+                       code='network_api_key_required')
+    response.status_code = 401
+    response.headers['X-TTS-Story-API-Access'] = 'key-required'
+    return response
+
+
+@app.before_request
+def _validate_job_route_paths():
+    """Reject unsafe job IDs consistently before any job route can run."""
+    job_id = (request.view_args or {}).get('job_id')
+    if job_id is None:
+        return None
+    try:
+        _safe_job_child(OUTPUT_DIR, job_id)
+        _safe_job_child(JOBS_DATA_DIR, job_id)
+    except (ValueError, OSError, RuntimeError):
+        return jsonify({'success': False, 'error': 'Invalid job identifier or path'}), 400
+    return None
 
 
 def _job_dir_from_entry(job_id: str, job_entry: Dict[str, Any]) -> Path:
+    expected_root = _safe_job_child(OUTPUT_DIR, job_id)
     directory = job_entry.get("job_dir")
     if directory:
         candidate = Path(directory)
         try:
             resolved = candidate.resolve()
-            expected_root = (OUTPUT_DIR / job_id).resolve()
             if resolved == expected_root:
                 return resolved
             if expected_root in resolved.parents:
                 return resolved
         except Exception:
             pass
-    return OUTPUT_DIR / job_id
+    return expected_root
 
 
 def _chunk_file_url(job_id: str, relative_path: Optional[str]) -> Optional[str]:
@@ -1643,6 +1780,9 @@ def _validate_voice_assignments_for_engine(
 
         if engine_name in {"kokoro", "qwen3_custom"} and not voice:
             missing_voices.append(speaker)
+
+        if engine_name == "kokoro_replicate":
+            require_replicate_kokoro_voice(voice or default_assignment.get("voice"), speaker)
 
         if engine_name == "azure_speech":
             default_voice = (config.get("azure_speech_default_voice") or "").strip()
@@ -2158,9 +2298,10 @@ def log_request_timing(label: str, warn_ms: float = 750.0):
 
 
 def invalidate_library_cache():
-    """Clear cached library listing so next request reloads from disk."""
-    library_cache["items"] = None
-    library_cache["timestamp"] = 0.0
+    """Mark the listing stale; keep the last result available during reconciliation."""
+    with _LIBRARY_INDEX_LOCK:
+        library_cache["timestamp"] = 0.0
+        _LIBRARY_INDEX_STATE["generation"] += 1
 
 
 def _get_jobs_db_connection() -> sqlite3.Connection:
@@ -2453,10 +2594,10 @@ def _archive_old_jobs(max_jobs: int = 500) -> None:
         ).fetchall()
     for row in to_archive:
         job_id = row["job_id"]
-        job_audio_dir = OUTPUT_DIR / job_id
-        job_data_dir = JOBS_DATA_DIR / job_id
-        archive_root = JOBS_ARCHIVE_DIR / job_id
         try:
+            job_audio_dir = _safe_job_child(OUTPUT_DIR, job_id)
+            job_data_dir = _safe_job_child(JOBS_DATA_DIR, job_id)
+            archive_root = _safe_job_child(JOBS_ARCHIVE_DIR, job_id)
             archive_root.mkdir(parents=True, exist_ok=True)
             if job_audio_dir.exists():
                 shutil.move(str(job_audio_dir), str(archive_root / "audio"))
@@ -3310,7 +3451,7 @@ def _create_engine(engine_name: str, config: Dict) -> TtsEngineBase:
     if engine_name == "openai_tts":
         base_url = (config.get("openai_tts_base_url") or DEFAULT_OPENAI_TTS_BASE_URL).strip()
         api_key = (config.get("openai_tts_api_key") or "").strip()
-        if "api.openai.com" in base_url.lower() and not api_key:
+        if is_official_openai_tts(base_url) and not api_key:
             raise ValueError("An OpenAI API key is required for the official OpenAI TTS endpoint.")
         return get_engine(
             "openai_tts",
@@ -3930,6 +4071,7 @@ def _default_llm_model_for_provider(config: Dict[str, Any], provider: str) -> st
         "gemini": "gemini_model",
         "atlas": "atlas_cloud_model",
         "openrouter": "openrouter_model",
+        "anthropic": "anthropic_model",
         "local": "llm_local_model",
     }
     return str(config.get(model_keys.get(provider, "")) or "").strip()
@@ -3940,6 +4082,7 @@ def _default_llm_api_key_for_provider(config: Dict[str, Any], provider: str) -> 
         "gemini": "gemini_api_key",
         "atlas": "atlas_cloud_api_key",
         "openrouter": "openrouter_api_key",
+        "anthropic": "anthropic_api_key",
         "local": "llm_local_api_key",
     }
     return str(config.get(key_names.get(provider, "")) or "").strip()
@@ -4180,10 +4323,10 @@ def _run_llm_prompt_for_provider(
     if response_schema is not None:
         from src.structured_output import validate_schema, StructuredOutputError
         validate_schema(response_schema, response_schema_name, response_schema_strict)
-        if provider != "openrouter":
+        if provider not in ("openrouter", "anthropic"):
             raise StructuredOutputError(
                 f"Provider '{provider}' does not support this structured-output path; "
-                "choose an OpenRouter profile. The schema was not dropped.")
+                "choose an OpenRouter or Claude profile. The schema was not dropped.")
     if provider == "gemini":
         api_key = api_key_override or (config.get("gemini_api_key") or "").strip()
         if not api_key:
@@ -4233,6 +4376,20 @@ def _run_llm_prompt_for_provider(
                 response_schema_name=response_schema_name,
                 response_schema_strict=response_schema_strict)
         return processor.generate_text(prompt)
+
+    if provider == "anthropic":
+        processor = AnthropicProcessor(
+            api_key=api_key_override or config.get("anthropic_api_key"),
+            model_name=model_override or config.get("anthropic_model"),
+            workspace_id=config.get("anthropic_workspace_id", ""),
+            timeout=config.get("anthropic_timeout", 300),
+            max_tokens=config.get("anthropic_max_tokens", 8192),
+        )
+        return processor.generate_text(
+            prompt, response_schema=response_schema,
+            response_schema_name=response_schema_name,
+            response_schema_strict=response_schema_strict,
+        )
 
     if provider != "local":
         raise LocalLLMProcessorError(f"Unsupported LLM provider: {provider}")
@@ -4299,7 +4456,7 @@ def _run_llm_prompt_with_failover(
     failures: List[Dict[str, Any]] = []
     for index, profile in enumerate(profiles):
         provider = profile["provider"]
-        if response_schema is not None and provider != "openrouter":
+        if response_schema is not None and provider not in ("openrouter", "anthropic"):
             failures.append({
                 "profile_id": profile["id"], "profile_name": profile["name"],
                 "provider": provider, "model": profile.get("model") or "",
@@ -4354,7 +4511,7 @@ def _run_llm_prompt_with_failover(
                 **retry_options,
             )
             return result, _public_llm_profile(profile), failures
-        except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError) as exc:
+        except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, AnthropicProcessorError) as exc:
             action = _llm_error_action(exc)
             failures.append({
                 "profile_id": profile["id"],
@@ -5750,15 +5907,22 @@ def _process_audio_job(job_data):
 
             def pause_aware_chunk_cb(_chunk_idx: int, _segment: Dict[str, Any], file_path: str):
                 nonlocal next_normal_callback
-                descriptor = render_descriptor_lookup.get((
-                    int(_segment.get("segment_index", -1)),
-                    int(_segment.get("chunk_index", -1)),
-                ))
-                if descriptor is None and _segment.get("order_index") is not None:
+                # Engines that group by speaker can renumber segment_index. Their
+                # order_index instead identifies the original speech-only stream
+                # (which deliberately excludes pause descriptors).
+                descriptor = None
+                if _segment.get("order_index") is not None:
                     try:
-                        descriptor = normal_descriptors[int(_segment["order_index"])]
-                    except (IndexError, TypeError, ValueError):
-                        descriptor = None
+                        order_index = int(_segment["order_index"])
+                        if 0 <= order_index < len(normal_descriptors):
+                            descriptor = normal_descriptors[order_index]
+                    except (TypeError, ValueError):
+                        pass
+                if descriptor is None:
+                    descriptor = render_descriptor_lookup.get((
+                        int(_segment.get("segment_index", -1)),
+                        int(_segment.get("chunk_index", -1)),
+                    ))
                 if descriptor is None:
                     match = re.search(r"(\d+)$", Path(file_path).stem)
                     if match:
@@ -6845,14 +7009,18 @@ def start_worker_thread():
 def load_config():
     """Load configuration from file"""
     config = DEFAULT_CONFIG.copy()
-    if os.path.exists(CONFIG_FILE):
-        try:
-            with open(CONFIG_FILE, 'r') as f:
-                data = json.load(f)
-            if isinstance(data, dict):
-                config.update({k: v for k, v in data.items() if k in DEFAULT_CONFIG})
-        except Exception as exc:
-            logger.warning(f"Failed to load config.json, using defaults: {exc}")
+    try:
+        with open(CONFIG_FILE, 'r', encoding='utf-8-sig') as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            raise ValueError('Expected a JSON object')
+        config.update({k: v for k, v in data.items() if k in DEFAULT_CONFIG})
+    except FileNotFoundError:
+        pass  # Preserve keyless defaults for a fresh installation.
+    except (OSError, ValueError) as exc:
+        # An unreadable existing policy cannot authorize remote requests.
+        config[api_access.MODE_SETTING] = api_access.KEY_REQUIRED
+        logger.warning("Cannot read config.json; network API access is locked until repaired: %s", exc)
     config['gemini_prompt_presets'] = with_directed_presets(config.get('gemini_prompt_presets'))
     return config
 
@@ -6895,13 +7063,29 @@ def save_config(config):
     merged = DEFAULT_CONFIG.copy()
     if isinstance(config, dict):
         merged.update({k: v for k, v in config.items() if k in DEFAULT_CONFIG})
-    with open(CONFIG_FILE, 'w') as f:
-        json.dump(merged, f, indent=2)
+    write_json_atomic(Path(CONFIG_FILE), merged)
+
+
+_config_edit_lock = threading.RLock()
+
+
+def _serialized_config_settings(view):
+    @wraps(view)
+    def update(*args, **kwargs):
+        with _config_edit_lock:
+            return view(*args, **kwargs)
+    return update
 
 
 @app.route('/')
 def index():
     """Main page"""
+    if not _network_api_is_local():
+        config = load_config()
+        if not _network_api_authenticated(config):
+            response = app.make_response(render_template('api-unlock.html', key_configured=api_access.key_configured(config)))
+            response.headers['Cache-Control'] = 'no-store'
+            return response
     return render_template('index.html')
 
 
@@ -6940,11 +7124,21 @@ def _save_external_voice_archives(archives: set) -> None:
 
 
 def _save_chatterbox_voice_entries(entries: List[Dict[str, Any]]) -> None:
-    CHATTERBOX_VOICE_REGISTRY.parent.mkdir(parents=True, exist_ok=True)
-    with CHATTERBOX_VOICE_REGISTRY.open("w", encoding="utf-8") as handle:
-        json.dump(entries, handle, indent=2)
+    write_json_atomic(CHATTERBOX_VOICE_REGISTRY, entries)
 
 
+_voice_registry_lock = threading.RLock()
+
+
+def _serialized_voice_registry_write(view):
+    @wraps(view)
+    def update(*args, **kwargs):
+        with _voice_registry_lock:
+            return view(*args, **kwargs)
+    return update
+
+
+@_serialized_voice_registry_write
 def _cleanup_orphaned_chatterbox_voices() -> int:
     """Remove voice entries from registry where the audio file no longer exists.
     
@@ -6975,6 +7169,7 @@ def _cleanup_orphaned_chatterbox_voices() -> int:
     return removed_count
 
 
+@_serialized_voice_registry_write
 def _auto_register_voice_prompt_files() -> int:
     """Scan data/voice_prompts/ and add registry entries for any audio files
     not already tracked in chatterbox_voices.json.
@@ -7038,7 +7233,7 @@ def _serialize_chatterbox_voice(entry: Dict[str, Any]) -> Dict[str, Any]:
             size_bytes = None
             duration_seconds = None
     transcript = _get_voice_prompt_transcript(file_path) if exists and file_path else ""
-    return {
+    serialized = {
         "id": entry.get("id"),
         "name": entry.get("name"),
         "file_name": file_name,
@@ -7057,6 +7252,9 @@ def _serialize_chatterbox_voice(entry: Dict[str, Any]) -> Dict[str, Any]:
         "archived": bool(entry.get("archived", False)),
         "source": "local",  # local voices vs external
     }
+    if voice_api.voice_metadata(entry) is not None and voice_api.voice_id(entry.get("id")):
+        serialized["voice_code"] = f'{voice_api.DESIGNED_VOICE_PREFIX}{entry["id"]}'
+    return serialized
 
 
 def _resolve_chatterbox_voice(entry_id: str, entries: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -7064,6 +7262,120 @@ def _resolve_chatterbox_voice(entry_id: str, entries: List[Dict[str, Any]]) -> O
         if entry.get("id") == entry_id:
             return entry
     return None
+
+
+_DESIGNED_VOICE_REFERENCE_ENGINES = {
+    "chatterbox_turbo_local", "voxcpm_local", "pocket_tts", "qwen3_clone",
+    "omnivoice_clone", "dots_tts", "audio8_tts", "breeze_tts_2",
+}
+
+
+def _find_designed_voice(reference, entries=None):
+    record_id = voice_api.voice_id(reference)
+    if not record_id:
+        return None
+    entries = _load_chatterbox_voice_entries() if entries is None else entries
+    return next((entry for entry in entries if voice_api.voice_metadata(entry) is not None
+                 and entry.get("id") == record_id), None)
+
+
+def _public_designed_voice(entry):
+    record_id = entry["id"]
+    code = f"{voice_api.DESIGNED_VOICE_PREFIX}{record_id}"
+    return {
+        "id": record_id, "voice_code": code, "name": entry.get("name"),
+        "engine": "qwen3_voice_design", "language": entry.get("language"),
+        "gender": entry.get("gender"), "duration_seconds": entry.get("duration_seconds"),
+        "approval_status": voice_api.voice_status(entry), "archived": bool(entry.get("archived")),
+        "sample_url": f"/api/designed-voices/{code}/sample",
+    }
+
+
+def _is_designed_voice_reference(value):
+    return isinstance(value, str) and value.startswith(voice_api.DESIGNED_VOICE_PREFIX)
+
+
+def _resolve_approved_designed_prompt(engine_name, reference):
+    if engine_name not in _DESIGNED_VOICE_REFERENCE_ENGINES:
+        raise ValueError("Designed voice codes are supported by local reference-audio engines only.")
+    entry = _find_designed_voice(reference)
+    if not entry or entry.get("archived") or voice_api.voice_status(entry) != "approved":
+        raise ValueError("Select an approved, non-archived designed voice.")
+    path = voice_api.sample_file(VOICE_PROMPT_DIR, entry)
+    if path is None:
+        raise ValueError("The designed voice audio file is unavailable.")
+    return path.name
+
+
+def _resolve_designed_voice_fields(engine_name, voice, prompt):
+    if not _is_designed_voice_reference(voice) and not _is_designed_voice_reference(prompt):
+        return voice, prompt
+    if voice and prompt and voice != prompt:
+        raise ValueError("Provide either the designed voice code or an audio prompt, not both.")
+    return "", _resolve_approved_designed_prompt(engine_name, voice or prompt)
+
+
+@app.route('/api/designed-voices', methods=['GET'])
+def list_designed_voices():
+    status = request.args.get("status", "approved")
+    if status not in {"approved", "pending", "rejected", "all"}:
+        return jsonify(success=False, error="Unknown designed voice status."), 400
+    voices = []
+    for entry in _load_chatterbox_voice_entries():
+        if voice_api.voice_metadata(entry) is None or not voice_api.voice_id(entry.get("id")):
+            continue
+        if status != "all" and voice_api.voice_status(entry) != status:
+            continue
+        if status == "approved" and (entry.get("archived") or not voice_api.sample_file(VOICE_PROMPT_DIR, entry)):
+            continue
+        voices.append(_public_designed_voice(entry))
+    return jsonify(success=True, voices=voices)
+
+
+@app.route('/api/designed-voices/<reference>', methods=['GET'])
+def get_designed_voice(reference):
+    entry = _find_designed_voice(reference)
+    if entry is None:
+        return jsonify(success=False, error="Designed voice not found.", reason="unknown_id"), 404
+    return jsonify(success=True, voice=_public_designed_voice(entry))
+
+
+@app.route('/api/designed-voices/<reference>/sample', methods=['GET'])
+@app.route('/api/custom-voices/<reference>/sample', methods=['GET'])
+def get_designed_voice_sample(reference):
+    entry = _find_designed_voice(reference)
+    if entry is None:
+        return jsonify(success=False, error="Designed voice not found.", reason="unknown_id"), 404
+    path = voice_api.sample_file(VOICE_PROMPT_DIR, entry)
+    if path is None:
+        return jsonify(success=False, error="Voice sample file is unavailable."), 404
+    return send_file(path, mimetype="audio/wav", as_attachment=False)
+
+
+@_serialized_voice_registry_write
+def _set_designed_voice_status(reference, status):
+    entries = _load_chatterbox_voice_entries()
+    entry = _find_designed_voice(reference, entries)
+    if entry is None:
+        return jsonify(success=False, error="Designed voice not found.", reason="unknown_id"), 404
+    if status == "approved" and voice_api.sample_file(VOICE_PROMPT_DIR, entry) is None:
+        return jsonify(success=False, error="Voice sample file is unavailable."), 404
+    entry["voice_design"]["approval_status"] = status
+    entry["archived"] = status == "rejected"
+    _save_chatterbox_voice_entries(entries)
+    return jsonify(success=True, voice=_public_designed_voice(entry))
+
+
+@app.route('/api/designed-voices/<reference>/approve', methods=['POST'])
+@app.route('/api/custom-voices/<reference>/approve', methods=['POST'])
+def approve_designed_voice(reference):
+    return _set_designed_voice_status(reference, "approved")
+
+
+@app.route('/api/designed-voices/<reference>/reject', methods=['POST'])
+@app.route('/api/custom-voices/<reference>/reject', methods=['POST'])
+def reject_designed_voice(reference):
+    return _set_designed_voice_status(reference, "rejected")
 
 
 @app.route('/api/voices', methods=['GET'])
@@ -7074,6 +7386,7 @@ def get_voices():
     return jsonify({
         "success": True,
         "voices": voice_manager.get_all_voices(),
+        "replicate_kokoro_voices": replicate_kokoro_voice_catalog(),
         "samples_ready": voice_manager.all_samples_present(),
         "missing_samples": missing,
         "total_unique_voices": voice_manager.total_unique_voice_count(),
@@ -7093,6 +7406,8 @@ def get_pocket_tts_voices():
 @app.route('/api/pocket-tts/huggingface-access', methods=['POST'])
 def verify_pocket_tts_huggingface_access():
     """Verify that a Hugging Face token can read Pocket TTS gated weights."""
+    import requests as http
+
     payload = request.get_json(silent=True) or {}
     token = str(payload.get("token") or load_config().get("huggingface_token") or "").strip()
     if not token:
@@ -7100,28 +7415,37 @@ def verify_pocket_tts_huggingface_access():
             "success": False,
             "error": "Enter a Hugging Face access token first.",
         }), 400
+    # The verifier runs in the core app, not in Pocket's isolated environment.
+    # Check the file metadata only, and never forward credentials to a CDN.
     try:
-        from huggingface_hub import get_hf_file_metadata, hf_hub_url
-        from huggingface_hub.errors import HfHubHTTPError
+        result = http.head(
+            "https://huggingface.co/kyutai/pocket-tts/resolve/main/tts_b6369a24.safetensors",
+            headers={"Authorization": f"Bearer {token}"},
+            allow_redirects=False,
+            timeout=15,
+        )
+    except http.RequestException as exc:
+        logger.warning("Pocket TTS Hugging Face access check failed (%s)", type(exc).__name__)
+        return jsonify({"success": False, "error": "Could not reach Hugging Face to verify Pocket TTS access."}), 502
 
-        model_url = hf_hub_url("kyutai/pocket-tts", "tts_b6369a24.safetensors")
-        get_hf_file_metadata(model_url, token=token, timeout=15)
+    if result.status_code in {401, 403}:
         return jsonify({
-            "success": True,
-            "message": "Access confirmed. Pocket TTS voice-cloning weights are available to this token.",
-        })
-    except HfHubHTTPError as exc:
-        status_code = getattr(getattr(exc, "response", None), "status_code", None)
-        if status_code in {401, 403}:
-            message = (
+            "success": False,
+            "error": (
                 "Access was denied. Sign in to Hugging Face, accept the Pocket TTS model conditions, "
                 "then create a read or fine-grained token for kyutai/pocket-tts."
-            )
-            return jsonify({"success": False, "error": message}), 403
-        return jsonify({"success": False, "error": f"Hugging Face access check failed: {exc}"}), 502
-    except Exception as exc:
-        logger.warning("Pocket TTS Hugging Face access check failed: %s", exc)
-        return jsonify({"success": False, "error": f"Hugging Face access check failed: {exc}"}), 502
+            ),
+        }), 403
+    if (
+        result.status_code not in {200, 302, 307}
+        or not result.headers.get("X-Repo-Commit")
+        or not (result.headers.get("X-Linked-Etag") or result.headers.get("ETag"))
+    ):
+        return jsonify({"success": False, "error": "Hugging Face did not return Pocket TTS model file metadata."}), 502
+    return jsonify({
+        "success": True,
+        "message": "Access confirmed. Pocket TTS voice-cloning weights are available to this token.",
+    })
 
 
 @app.route('/api/azure-speech/voices', methods=['GET', 'POST'])
@@ -7223,10 +7547,8 @@ def get_edge_tts_voices():
     })
 
 
-@app.route('/api/gemini-tts/catalog')
-def gemini_tts_catalog():
+def _gemini_tts_voices(key):
     voices = [{'short_name': v, 'display_name': v, 'locale': ''} for v in GEMINI_TTS_VOICES]
-    key = load_config().get('gemini_tts_api_key')
     warning = None
     if key:
         try:
@@ -7234,8 +7556,18 @@ def gemini_tts_catalog():
                 voice_id = voice.get('id')
                 if is_gemini_voice(voice_id) and str(voice_id).startswith('voice_'):
                     voices.append({'short_name': voice_id, 'display_name': 'Designed: ' + str(voice.get('display_name') or voice.get('displayName') or voice_id), 'locale': '', 'designed': True})
-        except Exception as exc:
-            warning = str(exc)
+        except Exception:
+            warning = 'Google did not return hosted voices. Check project permissions and try again.'
+    return voices, warning
+
+
+@app.route('/api/gemini-tts/catalog', methods=['GET', 'POST'])
+def gemini_tts_catalog():
+    if request.method == 'POST':
+        key = str((request.get_json(silent=True) or {}).get('api_key') or '').strip()
+        return _check_gemini_tts_models(key, include_voices=True)
+    key = load_config().get('gemini_tts_api_key')
+    voices, warning = _gemini_tts_voices(key)
     return jsonify(success=True, voices=voices, warning=warning, design_available=bool(key))
 
 
@@ -7286,19 +7618,34 @@ def gemini_tts_delete_voice(voice_id):
 @app.route('/api/gemini-tts/test', methods=['POST'])
 def gemini_tts_test():
     """Read model metadata only; never submit billable speech as a key test."""
-    import requests as http
     key = str((request.get_json(silent=True) or {}).get('api_key') or '').strip()
+    return _check_gemini_tts_models(key, include_voices=False)
+
+
+def _check_gemini_tts_models(key, *, include_voices):
+    import requests as http
     if not key:
         return jsonify(success=False, error='Enter the dedicated Gemini TTS API key.'), 400
+    models = []
     try:
-        for model in GEMINI_TTS_MODELS.values():
+        for engine, model in GEMINI_TTS_MODELS.items():
             result = http.get(f'https://generativelanguage.googleapis.com/v1beta/models/{model}',
                               headers={'x-goog-api-key': key}, timeout=(5, 15), allow_redirects=False)
-            if result.status_code != 200:
-                return jsonify(success=False, error=f'Google model check returned HTTP {result.status_code}. Check key, project access, and model availability.'), 400
-        return jsonify(success=True, message='Both TTS models are visible. Save Settings, then use Quick Test to verify synthesis and quota (billable).')
+            models.append({'engine': engine, 'model_id': model, 'http_status': result.status_code,
+                           'available': result.status_code == 200})
     except http.RequestException:
         return jsonify(success=False, error='Could not reach Google. Check network access and try again.'), 502
+    unavailable = [f"{m['model_id']} (HTTP {m['http_status']})" for m in models if not m['available']]
+    if unavailable and (not include_voices or len(unavailable) == len(models)):
+        return jsonify(success=False, models=models,
+                       error='Unable to verify: ' + ', '.join(unavailable) + '. Check key, project access, and model availability.'), 400
+    if not include_voices:
+        return jsonify(success=True, models=models, message='Both TTS models are visible. Save Settings, then use Quick Test to verify synthesis and quota (billable).')
+    voices, warning = _gemini_tts_voices(key)
+    warnings = (['Could not verify: ' + ', '.join(unavailable) + '.'] if unavailable else [])
+    if warning:
+        warnings.append(warning)
+    return jsonify(success=True, models=models, voices=voices, warnings=warnings)
 
 
 @app.route('/api/breeze-api/catalog', methods=['GET', 'POST'])
@@ -7415,7 +7762,7 @@ def get_elevenlabs_catalog():
     """Validate ElevenLabs credentials and return models, voices, and quota usage."""
     data = (request.get_json(silent=True) or {}) if request.method == 'POST' else {}
     config = load_config()
-    api_key = (data.get('api_key') or config.get('elevenlabs_api_key') or '').strip()
+    api_key = str(data.get('api_key', config.get('elevenlabs_api_key')) or '').strip()
     base_url = (
         data.get('base_url')
         or config.get('elevenlabs_base_url')
@@ -7482,15 +7829,53 @@ def get_elevenlabs_catalog():
     })
 
 
-@app.route('/api/openai-tts/catalog', methods=['GET'])
+@app.route('/api/openai-tts/catalog', methods=['GET', 'POST'])
 def get_openai_tts_catalog():
-    """Return official voices plus locally configured compatible voice IDs."""
+    """GET reads the saved choices; POST verifies the unsaved official credentials."""
     config = load_config()
+    data = (request.get_json(silent=True) or {}) if request.method == 'POST' else {}
+    base_url = data.get('base_url', config.get('openai_tts_base_url'))
+    official = is_official_openai_tts(base_url)
+    model = str(data.get('model', config.get('openai_tts_model')) or DEFAULT_OPENAI_TTS_MODEL).strip()
+    known = dict(OPENAI_TTS_MODELS)
     custom = [
-        value.strip() for value in str(config.get("openai_tts_custom_voices") or "").split(",")
+        value.strip() for value in str(data.get('custom_voices', config.get('openai_tts_custom_voices')) or '').split(',')
         if value.strip()
     ]
-    voice_ids = list(dict.fromkeys([*OPENAI_TTS_VOICES, *custom]))
+    if official and model == REALTIME_MODEL:
+        custom = [voice_id for voice_id in custom if re.fullmatch(r'voice_[A-Za-z0-9_-]+', voice_id)]
+    presets = openai_tts_presets(model, official)
+    voice_ids = list(dict.fromkeys([*presets, *custom]))
+    models = [{'model_id': value, 'name': name} for value, name in known.items()
+              if official or value != REALTIME_MODEL]
+    verified = False
+    warnings = []
+    if request.method == 'POST' and official:
+        import requests as http
+        key = str(data.get('api_key') or '').strip()
+        if not key:
+            return jsonify(success=False, error='Enter an OpenAI API key.'), 400
+        try:
+            result = http.get(f'{DEFAULT_OPENAI_TTS_BASE_URL}/models', headers={'Authorization': f'Bearer {key}'},
+                              timeout=(5, 15), allow_redirects=False)
+            if result.status_code != 200:
+                message = {401: 'OpenAI rejected the API key. Check that the key is valid for the intended project.',
+                           403: 'OpenAI denied model listing. Check the key’s Models read permission.'}.get(
+                               result.status_code, 'Could not verify the OpenAI model catalog.')
+                return jsonify(success=False, error=f'{message} (HTTP {result.status_code})'), 400
+            rows = result.json()['data']
+            if not isinstance(rows, list):
+                raise ValueError('Invalid provider catalog')
+            accessible = {item.get('id') for item in rows if isinstance(item, dict)}
+        except (http.RequestException, ValueError, KeyError, TypeError):
+            return jsonify(success=False, error='Could not load the OpenAI model catalog. Check network access and try again.'), 502
+        models = [item for item in models if item['model_id'] in accessible]
+        verified = True
+        if model not in {item['model_id'] for item in models}:
+            warnings.append('The selected model was not found among verified speech models. Your saved choice has not changed.')
+    elif request.method == 'POST':
+        models = [{'model_id': model, 'name': model}]
+        warnings.append('Compatible endpoints use their own model and voice lists. No request was sent; verify with your provider or Quick Test.')
     voices = [{
         "short_name": voice_id,
         "voice_id": voice_id,
@@ -7501,13 +7886,10 @@ def get_openai_tts_catalog():
     return jsonify({
         "success": True,
         "voices": voices,
-        "models": [
-            {"model_id": "gpt-4o-mini-tts", "name": "GPT-4o mini TTS"},
-            {"model_id": "gpt-4o-mini-tts-2025-12-15", "name": "GPT-4o mini TTS (2025-12-15 snapshot)"},
-            {"model_id": "tts-1", "name": "TTS-1"},
-            {"model_id": "tts-1-hd", "name": "TTS-1 HD"},
-        ],
-        "configured_model": config.get("openai_tts_model") or DEFAULT_OPENAI_TTS_MODEL,
+        "models": models,
+        "configured_model": model,
+        "verified": verified,
+        "warnings": warnings,
     })
 
 
@@ -8042,6 +8424,7 @@ def _generate_breeze_voice_design_preview(payload: Dict[str, Any], config: Dict[
     }
 
 
+@_serialized_voice_registry_write
 def _save_voice_design_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     name = (payload.get("name") or "").strip()
     text = (payload.get("text") or "").strip()
@@ -8343,6 +8726,7 @@ def list_chatterbox_voices():
 
 
 @app.route('/api/chatterbox-voices', methods=['POST'])
+@_serialized_voice_registry_write
 def create_chatterbox_voice():
     name = (request.form.get("name") or "").strip()
     transcript = (request.form.get("transcript") or "").strip()
@@ -8409,6 +8793,7 @@ def create_chatterbox_voice():
 
 
 @app.route('/api/chatterbox-voices/<voice_id>', methods=['PUT'])
+@_serialized_voice_registry_write
 def rename_chatterbox_voice(voice_id: str):
     data = request.get_json(silent=True) or {}
     name = (data.get("name") or "").strip()
@@ -8426,6 +8811,7 @@ def rename_chatterbox_voice(voice_id: str):
 
 
 @app.route('/api/chatterbox-voices/<voice_id>', methods=['DELETE'])
+@_serialized_voice_registry_write
 def delete_chatterbox_voice(voice_id: str):
     entries = _load_chatterbox_voice_entries()
     entry = _resolve_chatterbox_voice(voice_id, entries)
@@ -8515,6 +8901,7 @@ def export_chatterbox_voices():
 
 
 @app.route('/api/chatterbox-voices/archive', methods=['POST'])
+@_serialized_voice_registry_write
 def archive_chatterbox_voices():
     data = request.get_json(silent=True) or {}
     voice_ids = data.get("voice_ids") or []
@@ -8549,6 +8936,7 @@ def archive_chatterbox_voices():
 
 
 @app.route('/api/chatterbox-voices/batch-delete', methods=['POST'])
+@_serialized_voice_registry_write
 def batch_delete_chatterbox_voices():
     data = request.get_json(silent=True) or {}
     voice_ids = data.get("voice_ids") or []
@@ -8793,25 +9181,23 @@ def download_external_voice(voice_id: str):
         voice_prompt_file = VOICE_PROMPT_DIR / f"{short_name}.mp3"
         shutil.copy(str(local_file), str(voice_prompt_file))
         
-        # Add to chatterbox voices registry
-        entries = _load_chatterbox_voice_entries()
-        existing = next((e for e in entries if e.get("file_name") == f"{short_name}.mp3"), None)
-        if not existing:
-            # Extract display name
-            friendly_name = voice.get("FriendlyName", "")
-            name_match = re.match(r"Microsoft (\w+)", friendly_name)
-            display_name = name_match.group(1) if name_match else short_name
-            
-            new_entry = {
-                "id": str(uuid.uuid4()),
-                "name": f"{display_name} ({locale})",
-                "file_name": f"{short_name}.mp3",
-                "created_at": datetime.utcnow().isoformat(),
-                "gender": voice.get("Gender"),
-                "language": locale,
-            }
-            entries.append(new_entry)
-            _save_chatterbox_voice_entries(entries)
+        # Serialize only the registry update, not the external download.
+        with _voice_registry_lock:
+            entries = _load_chatterbox_voice_entries()
+            existing = next((e for e in entries if e.get("file_name") == f"{short_name}.mp3"), None)
+            if not existing:
+                friendly_name = voice.get("FriendlyName", "")
+                name_match = re.match(r"Microsoft (\w+)", friendly_name)
+                display_name = name_match.group(1) if name_match else short_name
+                entries.append({
+                    "id": str(uuid.uuid4()),
+                    "name": f"{display_name} ({locale})",
+                    "file_name": f"{short_name}.mp3",
+                    "created_at": datetime.utcnow().isoformat(),
+                    "gender": voice.get("Gender"),
+                    "language": locale,
+                })
+                _save_chatterbox_voice_entries(entries)
         
         return jsonify({
             "success": True,
@@ -8861,6 +9247,7 @@ def preview_external_voice(voice_id: str):
 
 
 @app.route('/api/chatterbox-voices/<voice_id>/update', methods=['PUT'])
+@_serialized_voice_registry_write
 def update_chatterbox_voice_metadata(voice_id: str):
     """Update metadata (gender, language) for a chatterbox voice."""
     data = request.get_json() or {}
@@ -9697,6 +10084,10 @@ def preview_audio():
         "breeze_tts_2",
     }
     audio_prompt_path = data.get('audio_prompt_path') or None
+    try:
+        voice, audio_prompt_path = _resolve_designed_voice_fields(engine_name, voice, audio_prompt_path)
+    except ValueError as exc:
+        return jsonify(success=False, error=str(exc)), 400
     if engine_name in _PROMPT_ENGINES and voice and not audio_prompt_path:
         audio_prompt_path = voice
         voice = ''
@@ -9822,11 +10213,17 @@ def custom_voice_detail(voice_id):
 
 
 @app.route('/api/settings', methods=['GET', 'POST'])
+@_serialized_config_settings
 def settings():
     """Get or update settings"""
     if request.method == 'GET':
         config = load_config()
+        if api_access.access_mode(config) == api_access.KEY_REQUIRED and not _network_api_settings_admin(config):
+            config = _redact_config_secrets(config)
         config["remote_engine_management_token"] = ""
+        config["lan_password_hash"] = ""
+        config.pop(api_access.HASH_SETTING, None)
+        config.pop(api_access.MODE_SETTING, None)
         return jsonify({
             "success": True,
             "settings": config
@@ -9834,7 +10231,13 @@ def settings():
     else:
         try:
             new_settings = request.json or {}
+            if any(key in new_settings for key in (api_access.MODE_SETTING, api_access.HASH_SETTING)):
+                return jsonify(success=False, error="Use Network API access settings to change this policy."), 403
+            if any(key in new_settings for key in ('lan_access_enabled', 'lan_access_risk_acknowledged', 'lan_password_hash')):
+                return jsonify({'success': False, 'error': 'Use the LAN access settings control to change network security.'}), 403
             current_config = load_config()
+            if api_access.access_mode(current_config) == api_access.KEY_REQUIRED and not _network_api_settings_admin(current_config):
+                return jsonify(success=False, error="Changing settings requires access from the host or a separate remote administrator token."), 403
             protected_keys = {
                 "remote_engine_management_enabled",
                 "remote_engine_management_token",
@@ -9876,6 +10279,49 @@ def settings():
             }), 400
 
 
+@app.route('/api/security/lan', methods=['GET', 'POST'])
+@_serialized_config_settings
+def lan_access_settings():
+    """Configure LAN access locally; changes take effect only on restart."""
+    config = load_config()
+    if app.config['TTS_STORY_CONTAINER_MODE']:
+        if request.method == 'POST':
+            return jsonify({'success': False, 'error': 'Network access for Docker is managed through Compose.'}), 403
+        return jsonify({'success': True, 'can_manage': False, 'container_managed': True,
+                        'enabled': False, 'active': False, 'restart_required': False,
+                        'password_configured': bool(app.config['TTS_STORY_LAN_PASSWORD'])})
+    can_manage = (_is_local_management_request()
+                  and urlsplit('//' + request.host).hostname in {'localhost', '127.0.0.1', '::1'})
+    if request.method == 'GET':
+        return jsonify({'success': True, 'can_manage': can_manage, 'enabled': bool(config.get('lan_access_enabled')),
+                        'active': bool(app.config['TTS_STORY_LAN_MODE']),
+                        'password_configured': bool(config.get('lan_password_hash')),
+                        'restart_required': (bool(config.get('lan_access_enabled')) != bool(app.config['TTS_STORY_LAN_MODE'])
+                                             or (bool(config.get('lan_access_enabled')) and config.get('lan_password_hash', '') != app.config['TTS_STORY_LAN_PASSWORD_HASH']))})
+    if not can_manage:
+        return jsonify({'success': False, 'error': 'LAN access can only be changed from the computer running TTS-Story.'}), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get('enabled'), bool):
+        return jsonify({'success': False, 'error': 'Select whether LAN access is enabled.'}), 400
+    enabled = data['enabled']
+    if enabled and data.get('acknowledge_risks') is not True:
+        return jsonify({'success': False, 'error': 'Acknowledge the LAN security risks before enabling access.'}), 400
+    password = data.get('password', '')
+    if not isinstance(password, str) or len(password) > 1024 or (password and len(password) < 12):
+        return jsonify({'success': False, 'error': 'A password must be between 12 and 1024 characters.'}), 400
+    if password and data.get('clear_password') is True:
+        return jsonify({'success': False, 'error': 'Choose a new password or remove the existing password, not both.'}), 400
+    if password:
+        config['lan_password_hash'] = generate_password_hash(password)
+    elif data.get('clear_password') is True:
+        config['lan_password_hash'] = ''
+    config['lan_access_enabled'] = enabled
+    config['lan_access_risk_acknowledged'] = enabled
+    save_config(config)
+    return jsonify({'success': True, 'enabled': enabled, 'password_configured': bool(config.get('lan_password_hash')),
+                    'restart_required': True})
+
+
 @app.route('/api/gemini/models', methods=['POST'])
 def list_gemini_models():
     """List available Gemini models using the provided or saved API key."""
@@ -9899,7 +10345,7 @@ def list_gemini_models():
             "models": models
         })
 
-    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError) as exc:
+    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, AnthropicProcessorError) as exc:
         return jsonify({
             "success": False,
             "error": str(exc)
@@ -9939,7 +10385,7 @@ def list_local_llm_models():
             "success": False,
             "error": "Invalid timeout value"
         }), 400
-    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError) as exc:
+    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, AnthropicProcessorError) as exc:
         return jsonify({
             "success": False,
             "error": str(exc)
@@ -9998,6 +10444,27 @@ def list_atlas_cloud_models():
             "success": False,
             "error": "Failed to list Atlas Cloud models"
         }), 500
+
+
+@app.route('/api/anthropic/models', methods=['POST'])
+def list_anthropic_models():
+    """Discover active models using the user's Claude Console account."""
+    try:
+        data = request.json or {}
+        config = load_config()
+        models = AnthropicProcessor.list_available_models(
+            api_key=data.get("api_key") or config.get("anthropic_api_key"),
+            workspace_id=data.get("workspace_id") or config.get("anthropic_workspace_id", ""),
+            timeout=data.get("timeout") or 30,
+        )
+        return jsonify({"success": True, "models": models})
+    except (ValueError, TypeError):
+        return jsonify({"success": False, "error": "Invalid Claude timeout value"}), 400
+    except AnthropicProcessorError as exc:
+        return jsonify({"success": False, "error": str(exc)}), 400
+    except Exception:
+        logger.error("Claude model discovery failed", exc_info=True)
+        return jsonify({"success": False, "error": "Claude model discovery failed"}), 500
 
 
 @app.route('/api/openrouter/models', methods=['POST'])
@@ -10166,7 +10633,7 @@ def clear_all_jobs():
                 with queue_lock:
                     jobs.pop(job_id, None)
 
-                job_data_dir = JOBS_DATA_DIR / job_id
+                job_data_dir = _safe_job_child(JOBS_DATA_DIR, job_id)
                 if job_data_dir.exists():
                     try:
                         shutil.rmtree(job_data_dir, onerror=handle_remove_readonly)
@@ -10201,7 +10668,7 @@ def clear_all_jobs():
                     with _get_jobs_db_connection() as conn:
                         conn.execute("DELETE FROM jobs WHERE job_id=?", (job_id,))
                         conn.commit()
-                    job_data_dir = JOBS_DATA_DIR / job_id
+                    job_data_dir = _safe_job_child(JOBS_DATA_DIR, job_id)
                     if job_data_dir.exists():
                         shutil.rmtree(job_data_dir, onerror=handle_remove_readonly)
                     if db_status not in {"completed", "done", "review"} and job_dir and job_dir.exists():
@@ -10262,7 +10729,7 @@ def delete_job(job_id: str):
             jobs.pop(job_id, None)
 
         # Always delete the job metadata folder (data/jobs/<job_id>/).
-        job_data_dir = JOBS_DATA_DIR / job_id
+        job_data_dir = _safe_job_child(JOBS_DATA_DIR, job_id)
         if job_data_dir.exists():
             try:
                 shutil.rmtree(job_data_dir, onerror=handle_remove_readonly)
@@ -10627,7 +11094,7 @@ def process_text_with_gemini():
 
     except ValueError as exc:
         return jsonify({"success": False, "error": str(exc)}), 400
-    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, LLMProviderChainError) as exc:
+    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, AnthropicProcessorError, LLMProviderChainError) as exc:
         return jsonify({
             "success": False,
             "error": str(exc)
@@ -10688,7 +11155,7 @@ def process_full_text_with_gemini():
 
     except ValueError as exc:
         return jsonify({"success": False, "error": str(exc)}), 400
-    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, LLMProviderChainError) as exc:
+    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, AnthropicProcessorError, LLMProviderChainError) as exc:
         return jsonify({
             "success": False,
             "error": str(exc)
@@ -10727,12 +11194,7 @@ def process_gemini_speaker_profiles():
                     "error": "Gemini API key not configured"
                 }), 400
         prompt_prefix = prompt_override or (config.get('gemini_speaker_profile_prompt') or '').strip()
-        if not prompt_prefix:
-            return jsonify({
-                "success": False,
-                "error": "Speaker profile prompt not configured"
-            }), 400
-
+        # This is an optional override; the composer always adds the built-in profile instructions.
         processed_text = (data.get('processed_text') or '').strip()
         profile_excerpts = build_speaker_profile_excerpts(processed_text, speakers)
         prompt = compose_gemini_speaker_profile_prompt(prompt_prefix, speakers, context, profile_excerpts)
@@ -10778,7 +11240,7 @@ def process_gemini_speaker_profiles():
             "llm_provider_used": profile_used["provider"],
             "provider_failures": provider_failures,
         })
-    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, LLMProviderChainError) as exc:
+    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, AnthropicProcessorError, LLMProviderChainError) as exc:
         return jsonify({
             "success": False,
             "error": str(exc)
@@ -10918,7 +11380,7 @@ def process_gemini_section():
         return jsonify({"success": False, "error": str(exc), "retryable": False}), 400
     except ValueError as exc:
         return jsonify({"success": False, "error": str(exc), "retryable": False}), 400
-    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, LLMProviderChainError) as exc:
+    except (GeminiProcessorError, LocalLLMProcessorError, AtlasCloudProcessorError, OpenRouterProcessorError, AnthropicProcessorError, LLMProviderChainError) as exc:
         err_str = str(exc)
         transient_markers = ("503", "UNAVAILABLE", "429", "quota", "rate limit", "rate_limit", "high demand", "try again")
         explicit_retryable = getattr(exc, "retryable", None)
@@ -11088,6 +11550,11 @@ def generate_audio():
             config['acx_compliance'] = bool(requested_acx)
 
         voice_assignments = _prepare_voice_assignments(text, voice_assignments)
+        for speaker, assignment in voice_assignments.items():
+            voice, prompt = assignment.get('voice'), assignment.get('audio_prompt_path')
+            if _is_designed_voice_reference(voice) or _is_designed_voice_reference(prompt):
+                voice, prompt = _resolve_designed_voice_fields(active_engine, voice, prompt)
+                voice_assignments[speaker] = {**assignment, 'voice': voice, 'audio_prompt_path': prompt}
 
         _validate_voice_assignments_for_engine(
             active_engine,
@@ -11255,13 +11722,13 @@ def download_audio(job_id):
         job_dir = OUTPUT_DIR / job_id
 
         if requested_file:
-            safe_relative = Path(requested_file)
-            if safe_relative.is_absolute() or ".." in safe_relative.parts:
+            try:
+                candidate_path = _safe_job_file(job_dir, requested_file)
+            except (ValueError, OSError, RuntimeError):
                 return jsonify({
                     "success": False,
                     "error": "Invalid file path"
                 }), 400
-            candidate_path = job_dir / safe_relative
             if candidate_path.exists():
                 file_path = candidate_path
                 output_format = candidate_path.suffix.lstrip('.')
@@ -11272,14 +11739,14 @@ def download_audio(job_id):
             if full_story:
                 rel_path = full_story.get("relative_path") or full_story.get("output_file")
                 if rel_path:
-                    candidate = job_dir / Path(rel_path)
+                    candidate = _safe_job_file(job_dir, rel_path)
                     if candidate.exists():
                         file_path = candidate
                         output_format = candidate.suffix.lstrip('.')
 
         if file_path is None:
             for ext in [output_format, 'mp3', 'wav', 'ogg']:
-                test_path = job_dir / f"output.{ext}"
+                test_path = _safe_job_file(job_dir, f"output.{ext}")
                 if test_path.exists():
                     file_path = test_path
                     output_format = ext
@@ -11343,7 +11810,7 @@ def download_audio_bundle(job_id):
                 rel_path = chapter.get("relative_path")
                 if not rel_path:
                     continue
-                file_path = job_dir / Path(rel_path)
+                file_path = _safe_job_file(job_dir, rel_path)
                 if not file_path.exists():
                     continue
                 arc_name = Path(rel_path).as_posix()
@@ -11352,7 +11819,7 @@ def download_audio_bundle(job_id):
             if full_story:
                 rel_path = full_story.get("relative_path")
                 if rel_path:
-                    file_path = job_dir / Path(rel_path)
+                    file_path = _safe_job_file(job_dir, rel_path)
                     if file_path.exists():
                         arc_name = Path(rel_path).as_posix()
                         zip_file.write(file_path, arcname=arc_name)
@@ -11427,7 +11894,7 @@ def download_m4b(job_id):
             relative_path = chapter.get("relative_path")
             if not relative_path:
                 continue
-            chapter_path = job_dir / relative_path
+            chapter_path = _safe_job_file(job_dir, relative_path)
             if chapter_path.exists():
                 chapter_files.append(str(chapter_path))
                 chapter_metadata.append({
@@ -11656,18 +12123,23 @@ def _build_library_listing():
     return library_items
 
 
-def _scan_library_listing():
+def _scan_library_listing(job_dirs=None):
     """Scan disk and return library metadata list (see _build_library_listing)."""
     library_items = []
 
     if not OUTPUT_DIR.exists():
         return library_items
 
-    for job_dir in OUTPUT_DIR.iterdir():
+    for job_dir in (job_dirs if job_dirs is not None else OUTPUT_DIR.iterdir()):
         if not job_dir.is_dir():
             continue
 
         job_id = job_dir.name
+        try:
+            _safe_job_child(OUTPUT_DIR, job_id)
+        except (ValueError, OSError, RuntimeError):
+            logger.warning('Ignoring unsafe library directory %r', job_id)
+            continue
         metadata = load_job_metadata(job_dir)
 
         if metadata and (metadata.get("chapters") or metadata.get("books") or metadata.get("full_story")):
@@ -11956,37 +12428,161 @@ def _scan_library_listing():
     return library_items
 
 
+def _library_index_connection():
+    LIBRARY_INDEX_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(LIBRARY_INDEX_PATH), timeout=10)
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS library_index (root TEXT, job_id TEXT, signature TEXT, payload TEXT, PRIMARY KEY (root, job_id))")
+        conn.execute("CREATE TABLE IF NOT EXISTS library_index_info (root TEXT PRIMARY KEY, version INTEGER NOT NULL)")
+    except Exception:
+        conn.close()
+        raise
+    return conn
+
+
+def _library_index_signature(job_dir, item):
+    """Cheap signatures for metadata and previously indexed output files."""
+    paths = {job_dir, job_dir / 'metadata.json', job_dir / 'review_manifest.json',
+             job_dir / 'chunks_metadata.json'}
+    for part in (item.get('chapters') or []) + (item.get('books') or []) + [item.get('full_story') or {}]:
+        relative = part.get('relative_path')
+        if relative:
+            path = job_dir / relative
+            # Never inspect paths escaping the production directory.
+            try:
+                path.resolve().relative_to(job_dir.resolve())
+            except (OSError, ValueError):
+                continue
+            paths.add(path)
+            paths.add(path.parent)
+    values = []
+    for path in sorted(paths, key=str):
+        try:
+            stat = path.stat()
+            values.append((str(path), stat.st_mtime_ns, stat.st_size))
+        except OSError:
+            values.append((str(path), None, None))
+    return json.dumps(values, separators=(',', ':'))
+
+
+def _library_index_load():
+    root = str(OUTPUT_DIR.resolve())
+    with closing(_library_index_connection()) as conn, conn:
+        info = conn.execute('SELECT version FROM library_index_info WHERE root=?', (root,)).fetchone()
+        if not info or info[0] != 1:
+            return None
+        rows = conn.execute('SELECT job_id, signature, payload FROM library_index WHERE root=?', (root,)).fetchall()
+    return {row[0]: (row[1], json.loads(row[2])) for row in rows}
+
+
+def _library_index_save(records):
+    root = str(OUTPUT_DIR.resolve())
+    with closing(_library_index_connection()) as conn, conn:
+        conn.execute('DELETE FROM library_index WHERE root=?', (root,))
+        conn.executemany('INSERT INTO library_index (root, job_id, signature, payload) VALUES (?, ?, ?, ?)',
+                         [(root, key, signature, json.dumps(item)) for key, (signature, item) in records.items()])
+        conn.execute('INSERT OR REPLACE INTO library_index_info (root, version) VALUES (?, 1)', (root,))
+
+
+def _library_index_items(records):
+    return sorted((value[1] for value in records.values()), key=lambda item: item.get('created_at') or '', reverse=True)
+
+
+def _reconcile_library_index():
+    """Re-scan only changed productions and publish the result atomically."""
+    try:
+        with _LIBRARY_INDEX_LOCK:
+            generation = _LIBRARY_INDEX_STATE['generation']
+        records = _library_index_load() or {}
+        if not OUTPUT_DIR.is_dir():
+            raise OSError('Library directory is unavailable; keeping the existing index')
+        directories = {p.name: p for p in OUTPUT_DIR.iterdir() if p.is_dir()}
+        updated = {}
+        for job_id, job_dir in directories.items():
+            try:
+                _safe_job_child(OUTPUT_DIR, job_id)
+            except (ValueError, OSError, RuntimeError):
+                logger.warning('Ignoring unsafe library directory %r', job_id)
+                continue
+            previous = records.get(job_id)
+            if previous and _library_index_signature(job_dir, previous[1]) == previous[0]:
+                updated[job_id] = previous
+                continue
+            items = _scan_library_listing([job_dir])
+            if items:
+                item = items[0]
+                updated[job_id] = (_library_index_signature(job_dir, item), item)
+            elif previous:
+                # A production folder can survive after its only audio file was
+                # removed externally. Keep it visible instead of silently dropping it.
+                item = json.loads(json.dumps(previous[1]))
+                item['missing_file'] = True
+                for part in (item.get('chapters') or []) + (item.get('books') or []) + [item.get('full_story') or {}]:
+                    relative = part.get('relative_path')
+                    if relative and not (job_dir / relative).exists():
+                        part['missing_file'] = True
+                        part['duration_seconds'] = None
+                updated[job_id] = (_library_index_signature(job_dir, item), item)
+        with _LIBRARY_INDEX_LOCK:
+            if generation != _LIBRARY_INDEX_STATE['generation']:
+                # An app write raced the scan; do not overwrite its newer state.
+                return
+            _library_index_save(updated)
+            library_cache['items'] = _library_index_items(updated)
+            library_cache['timestamp'] = time.time()
+            _LIBRARY_INDEX_STATE['error'] = None
+    except Exception:
+        logger.exception('Library index reconciliation failed; retaining last listing')
+        with _LIBRARY_INDEX_LOCK:
+            _LIBRARY_INDEX_STATE['error'] = 'Library check failed; displaying the last saved listing.'
+            library_cache['timestamp'] = time.time()
+    finally:
+        with _LIBRARY_INDEX_LOCK:
+            _LIBRARY_INDEX_STATE['running'] = False
+
+
 @app.route('/api/library', methods=['GET'])
 def get_library():
-    """Get list of all generated audio files"""
+    """Serve a persistent listing immediately, reconciling changes in the background."""
     try:
-        with log_request_timing("GET /api/library"):
-            now = time.time()
-            cached_items = library_cache["items"]
+        with log_request_timing('GET /api/library'), _LIBRARY_INDEX_LOCK:
+            built_index = False
+            root = str(OUTPUT_DIR.resolve())
+            if _LIBRARY_INDEX_STATE['root'] != root:
+                library_cache['items'] = None
+                library_cache['timestamp'] = 0.0
+                _LIBRARY_INDEX_STATE['root'] = root
+            if library_cache['items'] is None:
+                try:
+                    records = _library_index_load()
+                except (sqlite3.DatabaseError, ValueError, TypeError):
+                    logger.warning('Library index is unreadable; rebuilding from source files', exc_info=True)
+                    if LIBRARY_INDEX_PATH.exists():
+                        backup = LIBRARY_INDEX_PATH.with_name(LIBRARY_INDEX_PATH.name + '.corrupt-' + uuid.uuid4().hex)
+                        LIBRARY_INDEX_PATH.replace(backup)
+                    records = None
+                if records is None:
+                    # One-time migration for existing installations. The actual audio and
+                    # metadata stay untouched; the index is entirely disposable.
+                    items = _build_library_listing()
+                    records = {item['job_id']: (_library_index_signature(OUTPUT_DIR / item['job_id'], item), item)
+                               for item in items}
+                    _library_index_save(records)
+                    library_cache['items'] = items
+                    library_cache['timestamp'] = time.time()
+                    built_index = True
+                else:
+                    library_cache['items'] = _library_index_items(records)
+                    library_cache['timestamp'] = 0.0
             force_refresh = request.args.get('refresh') == '1'
-            if not force_refresh and cached_items is not None and (now - library_cache["timestamp"]) <= LIBRARY_CACHE_TTL:
-                return jsonify({
-                    "success": True,
-                    "items": cached_items,
-                    "cached": True
-                })
-
-            library_items = _build_library_listing()
-            library_cache["items"] = library_items
-            library_cache["timestamp"] = now
-
-            return jsonify({
-                "success": True,
-                "items": library_items,
-                "cached": False
-            })
-        
+            if (force_refresh or time.time() - library_cache['timestamp'] > LIBRARY_CACHE_TTL) and not _LIBRARY_INDEX_STATE['running']:
+                _LIBRARY_INDEX_STATE['running'] = True
+                threading.Thread(target=_reconcile_library_index, name='library-index-refresh', daemon=True).start()
+            return jsonify({'success': True, 'items': library_cache['items'], 'cached': not built_index,
+                            'reconciling': _LIBRARY_INDEX_STATE['running'], 'warning': _LIBRARY_INDEX_STATE['error']})
     except Exception as e:
-        logger.error(f"Error getting library: {e}", exc_info=True)
-        return jsonify({
-            "success": False,
-            "error": str(e)
-        }), 500
+        logger.error('Error getting library: %s', e, exc_info=True)
+        return jsonify({'success': False, 'error': str(e)}), 500
 
 
 @app.route('/api/library/<job_id>/chapter-durations', methods=['GET'])
@@ -13300,7 +13896,8 @@ def repair_library_job(job_id):
 def delete_library_item(job_id):
     """Delete a library item"""
     try:
-        job_dir = OUTPUT_DIR / job_id
+        job_dir = _safe_job_child(OUTPUT_DIR, job_id)
+        job_data_dir = _safe_job_child(JOBS_DATA_DIR, job_id)
         
         if not job_dir.exists():
             return jsonify({
@@ -13310,7 +13907,7 @@ def delete_library_item(job_id):
         
         # Delete both persisted job-side data and Library audio. The helper
         # retries transient Windows locks and verifies each path is truly gone.
-        remove_directory_with_retries(JOBS_DATA_DIR / job_id)
+        remove_directory_with_retries(job_data_dir)
         remove_directory_with_retries(job_dir)
 
         with queue_lock:
@@ -13351,6 +13948,7 @@ def clear_library():
             import shutil
             for job_dir in OUTPUT_DIR.iterdir():
                 if job_dir.is_dir():
+                    _safe_job_child(OUTPUT_DIR, job_dir.name)
                     shutil.rmtree(job_dir, onerror=handle_remove_readonly)
         
         # Clear jobs dict
@@ -13864,9 +14462,9 @@ def _load_engine_first_run_notice_state() -> set[str]:
 
 
 def _consume_engine_first_run_notice(engine_name: str) -> bool:
-    """Return True once per engine installation/first use, then persist it."""
+    """Show the first-use notice only for engines with local model assets."""
     normalized = _normalize_engine_name(engine_name)
-    if not normalized:
+    if normalized not in MODEL_DOWNLOAD_ENGINE_IDS:
         return False
     with ENGINE_FIRST_RUN_NOTICE_LOCK:
         seen = _load_engine_first_run_notice_state()
@@ -13884,7 +14482,9 @@ def _consume_engine_first_run_notice(engine_name: str) -> bool:
 
 def _reset_engine_first_run_notice(install_target: str) -> None:
     """Make the notice eligible again after a local engine is reinstalled."""
-    generation_ids = ENGINE_INSTALL_GENERATION_IDS.get(install_target, {install_target})
+    generation_ids = MODEL_DOWNLOAD_ENGINE_IDS_BY_INSTALL.get(install_target)
+    if not generation_ids:
+        return
     with ENGINE_FIRST_RUN_NOTICE_LOCK:
         seen = _load_engine_first_run_notice_state()
         updated = seen.difference(generation_ids)
@@ -13908,9 +14508,7 @@ def _engine_setup_catalog(config: Optional[Dict[str, Any]] = None) -> List[Dict[
     )
     openai_ready = bool(
         (config.get("openai_tts_api_key") or "").strip()
-        or "api.openai.com" not in (
-            config.get("openai_tts_base_url") or DEFAULT_OPENAI_TTS_BASE_URL
-        ).lower()
+        or not is_official_openai_tts(config.get("openai_tts_base_url"))
     )
     definitions = [
         ("kokoro", "Kokoro", "local", isolated_engine_available("kokoro"), "kokoro"),
@@ -14086,6 +14684,29 @@ def system_status():
     return jsonify({"success": True, "instance_id": SERVER_INSTANCE_ID})
 
 
+@app.route('/api/endpoints', methods=['GET'])
+def list_api_endpoints():
+    """Discover routes in this build without describing them as stable contracts."""
+    endpoints = [
+        {'path': rule.rule, 'methods': sorted(rule.methods - {'HEAD', 'OPTIONS'})}
+        for rule in app.url_map.iter_rules() if rule.rule.startswith('/api/')
+    ]
+    endpoints.sort(key=lambda entry: (entry['path'], entry['methods']))
+    return jsonify(success=True, endpoints=endpoints, guide_url='/api/developer/guide')
+
+
+@app.route('/api/developer/guide', methods=['GET'])
+def api_developer_guide():
+    return send_file(Path(app.root_path) / 'docs' / 'help' / 'developers' / 'api-reference.md', mimetype='text/plain')
+
+
+@app.route('/healthz', methods=['GET'])
+def container_health():
+    if not app.config['TTS_STORY_CONTAINER_MODE'] or not _is_direct_loopback_request():
+        abort(404)
+    return 'ok\n', 200, {'Cache-Control': 'no-store'}
+
+
 def _exit_for_supervised_restart() -> None:
     """Exit with the code understood by run.bat/run.sh after responding."""
     try:
@@ -14107,21 +14728,132 @@ def _exit_for_supervised_restart() -> None:
         os._exit(SERVER_RESTART_EXIT_CODE)
 
 
+def _is_direct_loopback_request() -> bool:
+    # A reverse proxy on loopback must not confer local-admin privileges on
+    # its remote clients. Treat forwarded requests as remote, without trusting
+    # the user-controlled forwarded address for authorization.
+    if any(request.headers.get(name) for name in ('Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host', 'X-Real-IP')):
+        return False
+    return request.remote_addr in {"127.0.0.1", "::1"}
+
+
 def _is_local_management_request() -> bool:
-    """Return true only for a direct loopback request."""
-    return request.remote_addr in {"127.0.0.1", "::1", None}
+    """Container HTTP requests never inherit local engine-admin privileges."""
+    return not app.config['TTS_STORY_CONTAINER_MODE'] and _is_direct_loopback_request()
 
 
-def _engine_management_request_allowed(config: Optional[Dict[str, Any]] = None) -> bool:
+def _is_container_engine_browser_request() -> bool:
+    """Allow same-origin management through the trusted local Compose bridge."""
+    gateway = app.config['TTS_STORY_CONTAINER_ADMIN_GATEWAY']
+    if not app.config['TTS_STORY_CONTAINER_MODE'] or not gateway or app.config['TTS_STORY_PUBLIC_ORIGIN']:
+        return False
+    if request.remote_addr != gateway or not request.is_json:
+        return False
+    if any(request.headers.get(name) for name in ('Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host', 'X-Real-IP')):
+        return False
+    return (
+        urlsplit('//' + request.host).hostname in {'localhost', '127.0.0.1', '::1'}
+        and request.headers.get('Origin') == request.host_url.rstrip('/')
+        and request.headers.get('Sec-Fetch-Site', 'same-origin') == 'same-origin'
+    )
+
+
+def _engine_management_request_allowed(config: Optional[Dict[str, Any]] = None, *, allow_container_browser=False) -> bool:
     """Authorize destructive engine management locally or with the saved remote token."""
-    if _is_local_management_request():
+    if _is_local_management_request() or (allow_container_browser and _is_container_engine_browser_request()):
         return True
     config = config or load_config()
+    return _remote_engine_token_matches(config)
+
+
+def _remote_engine_token_matches(config):
     if not bool(config.get("remote_engine_management_enabled", False)):
         return False
     expected = str(config.get("remote_engine_management_token") or "").strip()
     supplied = str(request.headers.get("X-TTS-Story-Admin-Token") or "").strip()
-    return bool(expected and supplied and hmac.compare_digest(expected, supplied))
+    return bool(expected and supplied and hmac.compare_digest(expected.encode('utf-8'), supplied.encode('utf-8')))
+
+
+def _network_api_is_local():
+    """Trust direct loopback and the explicitly enabled loopback-only Compose bridge."""
+    if urlsplit('//' + request.host).hostname not in {'localhost', '127.0.0.1', '::1'}:
+        return False
+    if any(request.headers.get(name) for name in ('Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host', 'X-Real-IP')):
+        return False
+    if _is_direct_loopback_request():
+        return True
+    gateway = app.config['TTS_STORY_CONTAINER_ADMIN_GATEWAY']
+    return bool(app.config['TTS_STORY_CONTAINER_MODE'] and gateway and request.remote_addr == gateway
+                and not app.config['TTS_STORY_PUBLIC_ORIGIN'])
+
+
+def _network_api_authenticated(config):
+    return (api_access.access_mode(config) == api_access.TRUSTED_NETWORK
+            or api_access.verify_key(config, request.headers.get(api_access.KEY_HEADER))
+            or api_access.verify_browser_session(config, request.cookies.get(api_access.COOKIE_NAME)))
+
+
+def _network_api_settings_admin(config):
+    return (_is_local_management_request() and _network_api_is_local()
+            or _is_container_engine_browser_request() or _remote_engine_token_matches(config))
+
+
+@app.route('/api/access/session', methods=['GET', 'POST', 'DELETE'])
+def network_api_session():
+    """Unlock the app in a browser without exposing its key to JavaScript."""
+    config = load_config()
+    if request.method in {'GET', 'HEAD'}:
+        return jsonify(success=True, authenticated=_network_api_is_local() or _network_api_authenticated(config))
+    if request.method == 'DELETE':
+        response = jsonify(success=True)
+        response.delete_cookie(api_access.COOKIE_NAME, path='/')
+        return response
+
+    form = request.mimetype == 'application/x-www-form-urlencoded'
+    supplied = request.form.get('api_key') if form else request.headers.get(api_access.KEY_HEADER)
+    if not api_access.verify_key(config, supplied):
+        if form:
+            return render_template('api-unlock.html', key_configured=api_access.key_configured(config),
+                                   error='That API key was not accepted.'), 401
+        return jsonify(success=False, error='A valid TTS-Story network API key is required.'), 401
+
+    response = redirect('/', code=303) if form else jsonify(success=True)
+    secure = request.is_secure or urlsplit(app.config['TTS_STORY_PUBLIC_ORIGIN']).scheme == 'https'
+    response.set_cookie(api_access.COOKIE_NAME, api_access.issue_browser_session(config),
+                        max_age=api_access.SESSION_SECONDS, httponly=True, secure=secure, samesite='Strict', path='/')
+    return response
+
+
+@app.route('/api/security/network-api', methods=['POST'])
+@_serialized_config_settings
+def network_api_settings():
+    config = load_config()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(success=False, error='Send a JSON object.'), 400
+    action = data.get('action', 'status')
+    can_manage = _network_api_settings_admin(config)
+    result = dict(success=True, mode=api_access.access_mode(config),
+                  key_configured=api_access.key_configured(config), can_manage=can_manage)
+    if action == 'status':
+        return jsonify(**result)
+    if not can_manage:
+        return _engine_management_denied('Network API configuration')
+    if action == 'rotate_key':
+        key, digest = api_access.issue_key()
+        config[api_access.HASH_SETTING] = digest
+        save_config(config)
+        return jsonify(**dict(result, api_key=key, key_configured=True))
+    if action == 'save_mode':
+        mode = data.get('mode')
+        if not isinstance(mode, str) or mode not in api_access.ACCESS_MODES:
+            return jsonify(success=False, error='Choose a supported API access mode.'), 400
+        if mode == api_access.KEY_REQUIRED and not api_access.key_configured(config):
+            return jsonify(success=False, error='Generate and copy an API key before requiring it.'), 400
+        config[api_access.MODE_SETTING] = mode
+        save_config(config)
+        return jsonify(**dict(result, mode=mode))
+    return jsonify(success=False, error='Unknown Network API settings action.'), 400
 
 
 def _engine_management_denied(action: str):
@@ -14136,12 +14868,12 @@ def _engine_management_denied(action: str):
 
 @app.route('/api/system/restart', methods=['POST'])
 def restart_system():
-    if not _engine_management_request_allowed():
+    if not _engine_management_request_allowed(allow_container_browser=True):
         return _engine_management_denied("Backend restart")
     if os.environ.get("TTS_STORY_RESTARTABLE") != "1":
         return jsonify({
             "success": False,
-            "error": "Automatic restart is available when TTS-Story is launched with run.bat or run.sh.",
+            "error": "Automatic restart requires the standard Docker Compose setup or the native run.bat/run.sh launcher.",
         }), 409
     active_engine_job = next((
         job for job in ENGINE_INSTALL_JOBS.values() if job.get("status") == "running"
@@ -14162,7 +14894,7 @@ def restart_system():
 
 @app.route('/api/engines/install', methods=['POST'])
 def install_optional_engine():
-    if not _engine_management_request_allowed():
+    if not _engine_management_request_allowed(allow_container_browser=True):
         return _engine_management_denied("Engine installation")
     payload = request.get_json(silent=True) or {}
     engine = str(payload.get("engine") or "").strip().lower()
@@ -14356,7 +15088,7 @@ def health_check():
         "openai_tts_available": True,
         "openai_tts_configured": bool(
             (config.get("openai_tts_api_key") or "").strip()
-            or "api.openai.com" not in (config.get("openai_tts_base_url") or DEFAULT_OPENAI_TTS_BASE_URL).lower()
+            or not is_official_openai_tts(config.get("openai_tts_base_url"))
         ),
         "localai_tts_available": True,
         "localai_tts_configured": bool((config.get("localai_tts_model") or "").strip()),
@@ -14560,6 +15292,7 @@ def breeze_voice_design_task_delete(task_id: str):
 
 @app.route('/api/voice-design/candidates/approve', methods=['POST'])
 @app.route('/api/qwen3/voice-design/candidates/approve', methods=['POST'])
+@_serialized_voice_registry_write
 def qwen3_voice_design_approve_candidate():
     payload = request.get_json(silent=True) or {}
     selected_id = (payload.get("selected_id") or "").strip()
@@ -14710,6 +15443,11 @@ def _cleanup_orphaned_regen_folders():
         for job_dir in OUTPUT_DIR.iterdir():
             if not job_dir.is_dir():
                 continue
+            try:
+                _safe_job_child(OUTPUT_DIR, job_dir.name)
+            except (ValueError, OSError, RuntimeError):
+                logger.warning('Ignoring unsafe cleanup directory %r', job_dir.name)
+                continue
             for item in job_dir.iterdir():
                 if item.is_dir() and item.name.startswith("chunk_regen_"):
                     try:
@@ -14737,7 +15475,68 @@ def _cleanup_orphaned_regen_folders():
         logger.info("Cleaned up %d orphaned chunk regen temp folders", cleaned)
 
 
+def _configure_network_access(argv=None, environ=None, input_fn=input, saved_config=None):
+    """Use loopback by default; require an explicit warning and consent for LAN."""
+    argv = sys.argv[1:] if argv is None else argv
+    use_local_config = environ is None
+    environ = os.environ if environ is None else environ
+    container_mode = environ.get('TTS_STORY_CONTAINER') == '1'
+    app.config['TTS_STORY_CONTAINER_MODE'] = container_mode
+    app.config['TTS_STORY_CONTAINER_ADMIN_GATEWAY'] = None
+    if container_mode:
+        # Compose publishes the container service to host loopback independently
+        # of the native app's LAN setting. Do not import its consent or credentials.
+        password, public_origin = _network_environment_options(environ)
+        if not public_origin and environ.get('TTS_STORY_CONTAINER_LOCAL_ENGINE_ADMIN') == '1':
+            app.config['TTS_STORY_CONTAINER_ADMIN_GATEWAY'] = ipv4_default_gateway()
+        app.config.update(TTS_STORY_LAN_MODE=False, TTS_STORY_LAN_PASSWORD=password,
+                          TTS_STORY_LAN_PASSWORD_HASH='', TTS_STORY_PUBLIC_ORIGIN=public_origin)
+        return '0.0.0.0'
+    saved_config = load_config() if saved_config is None and use_local_config else (saved_config or {})
+    saved_lan = saved_config.get('lan_access_enabled') is True
+    if saved_lan and saved_config.get('lan_access_risk_acknowledged') is not True:
+        raise SystemExit('LAN access not enabled: saved risk acknowledgment is missing.')
+    lan = '--listen-lan' in argv or environ.get('TTS_STORY_LAN') == '1' or saved_lan
+    if not lan:
+        app.config.update(TTS_STORY_LAN_MODE=False, TTS_STORY_LAN_PASSWORD='', TTS_STORY_LAN_PASSWORD_HASH='', TTS_STORY_PUBLIC_ORIGIN='')
+        return '127.0.0.1'
+    print('\nSECURITY WARNING: LAN access exposes TTS-Story, its files and API keys to network users. '
+          'It does not provide HTTPS. Use only on a trusted network; use an authenticated HTTPS proxy '
+          'for remote access. Set TTS_STORY_LAN_PASSWORD to enable optional HTTP Basic authentication.\n', flush=True)
+    acknowledged = '--acknowledge-lan-risk' in argv or environ.get('TTS_STORY_ACKNOWLEDGE_LAN_RISK') == '1' or saved_lan
+    if not acknowledged:
+        try:
+            acknowledged = input_fn('Type I UNDERSTAND to enable LAN access: ').strip() == 'I UNDERSTAND'
+        except (EOFError, KeyboardInterrupt):
+            acknowledged = False
+    if not acknowledged:
+        raise SystemExit('LAN access not enabled: risk acknowledgment required.')
+    password, public_origin = _network_environment_options(environ)
+    password_hash = '' if password else str(saved_config.get('lan_password_hash') or '')
+    if password_hash:
+        try:
+            check_password_hash(password_hash, '')
+        except (ValueError, TypeError):
+            raise SystemExit('Saved LAN password is invalid; correct the local settings before starting.') from None
+    app.config.update(TTS_STORY_LAN_MODE=True, TTS_STORY_LAN_PASSWORD=password, TTS_STORY_LAN_PASSWORD_HASH=password_hash,
+                      TTS_STORY_PUBLIC_ORIGIN=public_origin)
+    return '0.0.0.0'
+
+
+def _network_environment_options(environ):
+    password = environ.get('TTS_STORY_LAN_PASSWORD', '')
+    if password and len(password) < 12:
+        raise SystemExit('TTS_STORY_LAN_PASSWORD must contain at least 12 characters.')
+    public_origin = environ.get('TTS_STORY_PUBLIC_ORIGIN', '').rstrip('/')
+    if public_origin:
+        parsed = urlsplit(public_origin)
+        if parsed.scheme not in {'http', 'https'} or not parsed.hostname or parsed.path or parsed.query or parsed.fragment or parsed.username is not None:
+            raise SystemExit('TTS_STORY_PUBLIC_ORIGIN must be an HTTP(S) origin without a path.')
+    return password, public_origin
+
+
 if __name__ == '__main__':
+    bind_host = _configure_network_access()
     logger.info("Starting TTS-Story server")
     _init_jobs_db()
     _purge_stale_jobs()
@@ -14748,4 +15547,9 @@ if __name__ == '__main__':
     _cleanup_orphaned_regen_folders()
     if os.environ.get("WERKZEUG_RUN_MAIN") != "true" and os.environ.get("TTS_STORY_SKIP_BROWSER") != "1":
         threading.Timer(1.5, lambda: webbrowser.open("http://localhost:5000")).start()
-    app.run(host='0.0.0.0', port=5000, debug=True, use_reloader=False)
+
+    if os.environ.get("TTS_STORY_PRODUCTION") == "1":
+        from waitress import serve
+        serve(app, host=bind_host, port=5000, threads=8)
+    else:
+        app.run(host=bind_host, port=5000, debug=False, use_reloader=False)

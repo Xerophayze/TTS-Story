@@ -353,7 +353,7 @@ def test_generated_voice_refresh_updates_available_voices_library():
     assert "window.dispatchEvent(new CustomEvent(CHATTERBOX_VOICES_EVENT_NAME" in main
     assert "window.addEventListener(CHATTERBOX_VOICES_EVENT" in manager
     assert "chatterboxVoices = event.detail.voices" in manager
-    assert '/static/js/voice-manager.js?v=19' in template
+    assert re.search(r'/static/js/voice-manager\.js\?v=\d+', template)
 
 
 def test_voice_candidate_count_defaults_to_one_and_is_configurable():
@@ -640,7 +640,8 @@ def test_bulk_voice_generation_persists_resumable_project_checkpoint():
     assert 'id="speaker-batch-start-over-btn"' in template
 
 
-def test_single_profile_request_sends_only_the_selected_speakers_excerpt(monkeypatch):
+@pytest.mark.parametrize("configured_prompt", ["", "Analyze this speaker."])
+def test_single_profile_request_sends_only_the_selected_speakers_excerpt(monkeypatch, configured_prompt):
     captured = {}
 
     monkeypatch.setattr(
@@ -648,7 +649,7 @@ def test_single_profile_request_sends_only_the_selected_speakers_excerpt(monkeyp
         "load_config",
         lambda: {
             "llm_provider": "local",
-            "gemini_speaker_profile_prompt": "Analyze this speaker.",
+            "gemini_speaker_profile_prompt": configured_prompt,
         },
     )
 
@@ -678,5 +679,8 @@ def test_single_profile_request_sends_only_the_selected_speakers_excerpt(monkeyp
     payload = response.get_json()
     assert set(payload["profiles"]) == {"alice-female"}
     assert payload["profiles"]["alice-female"]["voice_design_prompt"].startswith("ADULT FEMALE VOICE")
+    assert "REQUIRED OUTPUT FORMAT" in captured["prompt"]
+    if configured_prompt:
+        assert captured["prompt"].startswith(configured_prompt)
     assert "We leave before sunrise." in captured["prompt"]
     assert "I will stay here." not in captured["prompt"]

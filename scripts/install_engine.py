@@ -14,6 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE_REQUIREMENTS = ROOT / "requirements-engines"
+IN_CONTAINER = os.environ.get("TTS_STORY_CONTAINER") == "1"
 ISOLATED_ENGINES = {
     "kokoro": "kokoro.txt",
     "voxcpm_local": "voxcpm_local.txt",
@@ -310,6 +311,10 @@ def install_isolated_engine(engine: str) -> None:
     python = ensure_venv(engine_dir / ".venv")
     if engine in TORCH_ENGINES:
         install_torch(python, cpu_only=engine == "pocket_tts")
+    elif engine == "kitten_tts" and IN_CONTAINER and not torch_works(python):
+        # A transitive dependency otherwise fetches large CUDA packages for this CPU engine.
+        run([str(python), "-m", "pip", "install", "torch==2.8.0+cpu",
+             "--index-url", "https://download.pytorch.org/whl/cpu"])
     run([str(python), "-m", "pip", "install", *ISOLATED_AUDIO_RUNTIME])
     requirement = ENGINE_REQUIREMENTS / ISOLATED_ENGINES[engine]
     run([str(python), "-m", "pip", "install", "-r", str(requirement)])
@@ -328,8 +333,12 @@ def install_isolated_engine(engine: str) -> None:
 def install_omnivoice() -> None:
     engine_dir = ROOT / "engines/omnivoice"
     python = ensure_venv(engine_dir / ".venv")
+    if IN_CONTAINER:
+        # Install the CPU or NVIDIA build before PyPI resolves OmniVoice's dependencies.
+        install_torch(python, isolated_28=True)
     run([str(python), "-m", "pip", "install", "omnivoice", "soundfile", "huggingface-hub"])
-    install_torch(python, isolated_28=True)
+    if not IN_CONTAINER:
+        install_torch(python, isolated_28=True)
     run([str(python), "-c", "import omnivoice, torch, torchaudio, soundfile, huggingface_hub"])
     (engine_dir / ".omnivoice_ready").touch()
     print("OmniVoice is installed. Model files download on first use.", flush=True)
@@ -338,14 +347,28 @@ def install_omnivoice() -> None:
 def install_chatterbox() -> None:
     engine_dir = ROOT / "engines" / "chatterbox"
     python = ensure_venv(engine_dir / ".venv")
-    install_torch(python)
+    ready = engine_dir / ".chatterbox_ready"
+    ready.unlink(missing_ok=True)
     requirement = ENGINE_REQUIREMENTS / "chatterbox_turbo_local.txt"
-    run([str(python), "-m", "pip", "install", "-r", str(requirement)])
+    blackwell_container = IN_CONTAINER and is_blackwell()
+    if blackwell_container:
+        # Chatterbox pins Torch 2.6, which does not ship Blackwell kernels.
+        # Override only the PyTorch stack in this isolated Docker environment.
+        run([
+            sys.executable, "-m", "uv", "pip", "install", "--python", str(python),
+            "--torch-backend", "cu128", "--no-cache",
+            "--overrides", str(ENGINE_REQUIREMENTS / "chatterbox_blackwell.txt"),
+            "-r", str(requirement),
+        ])
+        run([str(python), "-c", "import torch; assert torch.ones(1, device='cuda').item() == 1; print(torch.__version__)"])
+    else:
+        install_torch(python)
+        run([str(python), "-m", "pip", "install", "-r", str(requirement)])
     worker = engine_dir / "chatterbox_worker.py"
     if not worker.is_file():
         raise RuntimeError("The TTS-Story Chatterbox worker is missing. Update TTS-Story and retry.")
     run([str(python), str(worker), "--check-env"])
-    (engine_dir / ".chatterbox_ready").touch()
+    ready.touch()
     print("Chatterbox Turbo is installed in its isolated environment. Model files download on first use.", flush=True)
 
 
@@ -364,7 +387,8 @@ def install_index_tts() -> None:
         # Preserve the app worker, venv, models and user files; exclude the Git database.
         shutil.copytree(temporary, engine_dir, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".git", "tts_worker.py"))
         shutil.rmtree(temporary, ignore_errors=True)
-    run([sys.executable, "-m", "pip", "install", "--upgrade", "uv"])
+    if not IN_CONTAINER:
+        run([sys.executable, "-m", "pip", "install", "--upgrade", "uv"])
     run([sys.executable, "-m", "uv", "sync", "--python", "3.11", "--locked"], cwd=engine_dir)
     python = engine_dir / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     run([str(python), "-c", "from indextts.infer_v2_5 import IndexTTS2; import torch; print('IndexTTS 2.5 ready; CUDA available:', torch.cuda.is_available())"], cwd=engine_dir)

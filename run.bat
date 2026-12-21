@@ -102,7 +102,7 @@ echo.
 REM Start the application
 set "TTS_STORY_RESTARTABLE=1"
 :run_server
-python app.py
+python app.py %*
 set "SERVER_EXIT_CODE=!errorlevel!"
 if "!SERVER_EXIT_CODE!"=="75" (
     echo.

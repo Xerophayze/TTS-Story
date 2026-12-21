@@ -14,14 +14,14 @@ TTS-Story uses voices already present or accessible in the account. It does not 
 
 ## Connect the account
 
-![ElevenLabs panel in Settings → Engines with the API key, model, voice, request and voice settings, Save provider, and Test connection & load catalog](../../../static/help/screenshots/elevenlabs-settings.png)
+![ElevenLabs panel in Settings → Engines with the API key, model, voice, request and voice settings, Save provider, and catalog check](../../../static/help/screenshots/elevenlabs-settings.png)
 
 *Load the account catalog before selecting the model, voice, and account-appropriate concurrency.*
 
 1. Create an ElevenLabs API key with permission to read voices/models and perform text-to-speech.
 2. In [Settings → Engines](app:settings/elevenlabs), select **ElevenLabs** and enter the key.
 3. Leave the Base URL at `https://api.elevenlabs.io` unless using an explicitly compatible endpoint.
-4. Click **Test connection & load catalog**. TTS-Story requests the account's voices, text-to-speech models, and subscription summary.
+4. Click **Test connection & load models and voices**. TTS-Story requests the account's voices, text-to-speech models, and subscription summary without synthesizing audio. The subscription summary is optional; restricted keys can still load models and voices.
 5. Choose a default model and voice, save, and run a short test.
 
 Treat the API key like a password. TTS-Story stores it in local configuration; never paste it into a log, screenshot, project export, or GitHub issue.

@@ -4,7 +4,9 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from src import audio_merger
 from src.system_tools import find_system_tool
 
 
@@ -59,6 +61,14 @@ class SystemToolDiscoveryTests(unittest.TestCase):
     def test_rejects_path_instead_of_simple_tool_name(self) -> None:
         with self.assertRaises(ValueError):
             find_system_tool("../sox")
+
+    def test_audio_merger_uses_the_native_tool_resolver_on_linux(self) -> None:
+        executable = Path("/usr/bin/ffmpeg")
+        with patch.object(audio_merger.sys, "platform", "linux"), patch.object(
+            audio_merger, "find_system_tool", return_value=executable
+        ) as resolver:
+            self.assertEqual(str(executable), audio_merger._find_ffmpeg())
+        resolver.assert_called_once_with("ffmpeg")
 
 
 if __name__ == "__main__":
